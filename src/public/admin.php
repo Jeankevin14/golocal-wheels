@@ -4,6 +4,7 @@ define('GLW', 1);
 $glwApp = require __DIR__ . '/_app_path.php';
 require $glwApp . '/lib/db.php';
 require $glwApp . '/lib/booking.php';
+require $glwApp . '/lib/messages.php';
 
 header('X-Frame-Options: DENY');
 header('X-Content-Type-Options: nosniff');
@@ -82,7 +83,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($act === 'shop_status' && in_array($_POST['status'] ?? '', ['approved', 'hidden', 'pending'], true)) {
         if ($_POST['status'] === 'approved') {
             $q = $db->prepare('SELECT verified_at, is_sample FROM shops WHERE id=?'); $q->execute([$id]); $s = $q->fetch();
-            if (!$s || (!$s['verified_at'] && !$s['is_sample'])) go('view=shop&id=' . $id . '#calls', '!Call the shop first, then write your comment below and tick “Approve”.');
+            if (!$s || (!$s['verified_at'] && !$s['is_sample'])) go('view=shop&id=' . $id . '#calls', '!Contact the shop first (call or WhatsApp), then write a note below and tick “Approve”.');
         }
         $db->prepare('UPDATE shops SET status=? WHERE id=?')->execute([$_POST['status'], $id]);
         go('view=shops', 'Shop updated.');
@@ -90,7 +91,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($act === 'comment') {
         $note = mb_substr(trim($_POST['note'] ?? ''), 0, 2000);
         $approve = !empty($_POST['approve']);
-        if (mb_strlen($note) < 3) go('view=shop&id=' . $id . '#calls', '!Please write a comment about your call.');
+        if (mb_strlen($note) < 3) go('view=shop&id=' . $id . '#calls', '!Please write a note about what the shop said.');
         if ($approve) {
             $q = $db->prepare('SELECT COUNT(*) FROM bikes WHERE shop_id=?'); $q->execute([$id]);
             if ((int)$q->fetchColumn() === 0) { $_SESSION['note_draft'] = $note; go('view=shop&id=' . $id . '#calls', '!Add at least one bike with its price (below) and click Save shop, then approve.'); }
@@ -120,6 +121,21 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         $db->commit();
         go('view=shops&f=pending', "$added shops added to “To call”. $removed sample shops removed. None of them are on the website yet.");
+    }
+    if ($act === 'wa_shop') {
+        if (!$id) {   // "Message next shop": first shop to call with a mobile number that has not been messaged yet
+            $q = $db->prepare("SELECT s.id, s.phone, s.whatsapp FROM shops s WHERE s.status='pending'
+                               AND NOT EXISTS (SELECT 1 FROM shop_comments c WHERE c.shop_id=s.id AND c.note=?) ORDER BY s.city DESC, s.name");
+            $q->execute([WA_INTRO_NOTE]);
+            foreach ($q->fetchAll() as $c) if (wa_number($c['whatsapp'] ?: $c['phone']) !== '') { $id = (int)$c['id']; break; }
+            if (!$id) go('view=shops&f=pending', 'Every shop with a mobile number has been messaged ✓');
+        }
+        $q = $db->prepare('SELECT phone, whatsapp FROM shops WHERE id=?'); $q->execute([$id]); $s = $q->fetch();
+        $num = $s ? wa_number($s['whatsapp'] ?: $s['phone']) : '';
+        if ($num === '') go('view=shop&id=' . $id . '#calls', '!This number looks like a landline, which has no WhatsApp. Please call instead.');
+        $db->prepare('INSERT INTO shop_comments (shop_id, note, approved) VALUES (?,?,0)')->execute([$id, WA_INTRO_NOTE]);
+        header('Location: https://wa.me/' . $num . '?text=' . rawurlencode(shop_intro_message()));
+        exit;
     }
     if ($act === 'shop_delete') {
         $db->prepare('DELETE FROM shops WHERE id=?')->execute([$id]);
@@ -267,18 +283,27 @@ page_head('Admin');
   <div class="flash warn"><?= $nSample ?> sample shops are on the site.
     <form method="post" class="inline" onsubmit="return confirm('Delete all <?= $nSample ?> sample shops? This cannot be undone.')"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="delete_samples"><button class="btn sm dark">Delete sample shops</button></form></div>
   <?php endif; ?>
-  <p class="muted">A shop appears on the website only after you call it, write a comment and tick “Approve”.</p>
+  <p class="muted">A shop appears on the website only after you contact it (WhatsApp or call), write a note and tick “Approve”.</p>
+  <?php if ($f === 'pending'):
+      $q = $db->prepare("SELECT s.phone, s.whatsapp FROM shops s WHERE s.status='pending' AND NOT EXISTS (SELECT 1 FROM shop_comments c WHERE c.shop_id=s.id AND c.note=?)");
+      $q->execute([WA_INTRO_NOTE]);
+      $toMsg = count(array_filter($q->fetchAll(), fn($c) => wa_number($c['whatsapp'] ?: $c['phone']) !== ''));
+      if ($toMsg): ?>
+  <div class="flash good">💬 <b><?= $toMsg ?></b> shop(s) with a mobile number have not got the WhatsApp message yet.
+    <form method="post" class="inline" target="_blank" onsubmit="setTimeout(()=>location.reload(),1500)"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="wa_shop"><input type="hidden" name="id" value="0"><button class="btn sm dark">💬 Message next shop</button></form></div>
+  <?php endif; endif; ?>
   <div class="tabs"><?php foreach ($FILTERS as $k => $v): $n = $k === 'all' ? array_sum($counts) : ($counts[$k] ?? 0); ?><a class="<?= $f === $k ? 'on' : '' ?>" href="?view=shops&f=<?= $k ?>"><?= $v ?> (<?= (int)$n ?>)</a><?php endforeach; ?></div>
   <?php if (!$rows): ?><p class="empty">No shops here.</p><?php else: ?>
-  <table><tr><th>Shop</th><th>City</th><th>Bikes</th><th>Last call comment</th><th>Status</th><th></th></tr>
+  <table><tr><th>Shop</th><th>City</th><th>Bikes</th><th>Last note</th><th>Status</th><th></th></tr>
   <?php foreach ($rows as $s): ?>
     <tr><td><b><?= h($s['name']) ?></b><?= $s['is_sample'] ? ' <span class="tag">sample</span>' : '' ?><br><span class="muted"><?= h($s['area']) ?></span><br>
-      <?php if ($s['phone']): ?><a href="tel:<?= h(digits($s['phone'])) ?>">📞 <?= h($s['phone']) ?></a><?php else: ?><span class="muted">No phone yet</span><?php endif; ?></td>
+      <?php if ($s['phone']): ?><?= h($s['phone']) ?><?= wa_number($s['whatsapp'] ?: $s['phone']) === '' ? ' <span class="tag">landline – call</span>' : '' ?><?php else: ?><span class="muted">No phone yet</span><?php endif; ?></td>
     <td><?= h(CITY_KEYS[$s['city']] ?? $s['city']) ?></td>
     <td><?= (int)$s['nbikes'] ?><?= $s['minp'] ? '<br><span class="muted">from ₹' . (int)$s['minp'] . '</span>' : '' ?></td>
-    <td class="note"><?php if ($s['last_note']): ?><?= h(mb_strimwidth($s['last_note'], 0, 90, '…')) ?><br><span class="muted"><?= h(date('d M, g:i A', strtotime($s['last_at']))) ?> · <?= (int)$s['ncomments'] ?> comment(s)</span><?php else: ?><span class="muted">Not called yet</span><?php endif; ?></td>
+    <td class="note"><?php if ($s['last_note']): ?><?= h(mb_strimwidth($s['last_note'], 0, 90, '…')) ?><br><span class="muted"><?= h(date('d M, g:i A', strtotime($s['last_at']))) ?> · <?= (int)$s['ncomments'] ?> note(s)</span><?php else: ?><span class="muted">Not contacted yet</span><?php endif; ?></td>
     <td><span class="st st-<?= h($s['status']) ?>"><?= h($s['status'] === 'pending' ? 'To call' : ($s['status'] === 'approved' ? 'On website' : 'Hidden')) ?></span></td>
-    <td class="nowrap"><a class="btn sm" href="?view=shop&id=<?= (int)$s['id'] ?>#calls">📞 Call &amp; comment</a>
+    <td class="nowrap"><?= contact_buttons($s, $CSRF) ?>
+      <a class="btn sm ghost" href="?view=shop&id=<?= (int)$s['id'] ?>#calls">📝 Notes &amp; approve</a>
       <a class="btn sm ghost" href="?view=shop&id=<?= (int)$s['id'] ?>">Edit</a>
       <form method="post" class="inline"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="shop_status"><input type="hidden" name="id" value="<?= (int)$s['id'] ?>">
       <?php if ($s['status'] === 'approved'): ?><button class="btn sm ghost" name="status" value="hidden">Hide</button>
@@ -307,14 +332,15 @@ page_head('Admin');
   <div class="row"><h2><?= $id ? h($s['name']) : 'Add shop' ?></h2><a class="btn sm ghost" href="?view=shops">← All shops</a></div>
   <?php if ($id): ?>
   <div class="card" id="calls">
-    <div class="row"><h3 style="margin:0">📞 Call notes</h3>
+    <div class="row"><h3 style="margin:0">💬 Contact &amp; notes</h3>
       <span class="st st-<?= h($s['status']) ?>"><?= $s['status'] === 'approved' ? 'On website' : ($s['status'] === 'hidden' ? 'Hidden' : 'Not on website yet') ?></span></div>
-    <p class="muted" style="margin:6px 0 10px"><?php if ($s['phone']): ?>Call: <a href="tel:<?= h(digits($s['phone'])) ?>"><b><?= h($s['phone']) ?></b></a><?php else: ?>No phone number yet – find it on Google Maps and add it below.<?php endif; ?>
+    <?php if ($s['phone']): ?><div class="actions" style="margin:8px 0 4px"><?= contact_buttons($s + ['id' => $id], $CSRF) ?></div><?php endif; ?>
+    <p class="muted" style="margin:6px 0 10px"><?php if ($s['phone']): ?>Phone: <b><?= h($s['phone']) ?></b> · After they reply, write what they said below.<?php else: ?>No phone number yet – find it on Google Maps and add it below.<?php endif; ?>
       <?= $s['verified_at'] ? ' · Approved after call on ' . h(date('d M Y', strtotime($s['verified_at']))) : '' ?></p>
     <form method="post" class="form"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="comment"><input type="hidden" name="id" value="<?= $id ?>">
       <textarea name="note" rows="3" required placeholder="What did they say? e.g. “Approved by calling – spoke to owner Ravi, 12 scooters, ₹350/day, OK to list.” or “No answer, call again tomorrow.”"><?= h($draft) ?></textarea>
       <?php if ($s['status'] !== 'approved'): ?>
-      <label class="approve"><input type="checkbox" name="approve" value="1"> ✅ <b>I called this shop and they agreed to be listed.</b> Approve it and show it on the website.</label>
+      <label class="approve"><input type="checkbox" name="approve" value="1"> ✅ <b>I contacted this shop (call or WhatsApp) and they agreed to be listed.</b> Approve it and show it on the website.</label>
       <?php if (!$nb): ?><div class="muted">⚠️ To approve, first add at least one bike with its price below and click <b>Save shop</b>.</div><?php endif; ?>
       <?php endif; ?>
       <div class="actions"><button class="btn dark">Save comment</button></div>
@@ -339,7 +365,7 @@ page_head('Admin');
       <div><label>Status</label><select name="status">
         <?php foreach (['pending' => 'To call (not on website)', 'approved' => 'On website', 'hidden' => 'Hidden'] as $k => $v): if ($k === 'approved' && !$s['verified_at'] && $s['status'] !== 'approved') continue; ?>
         <option value="<?= $k ?>" <?= $s['status'] === $k ? 'selected' : '' ?>><?= $v ?></option><?php endforeach; ?></select>
-        <?php if (!$s['verified_at'] && $s['status'] !== 'approved'): ?><small class="muted">To put it on the website, use the call comment box above.</small><?php endif; ?></div>
+        <?php if (!$s['verified_at'] && $s['status'] !== 'approved'): ?><small class="muted">To put it on the website, use the Contact &amp; notes box above.</small><?php endif; ?></div>
     </div>
     <label>Notes (address, sources – only you see these)</label><textarea name="notes" rows="4"><?= h($s['notes'] ?? '') ?></textarea>
     <h3>Bikes</h3>
@@ -374,6 +400,18 @@ page_head('Admin');
 <?php endif; ?>
 </main>
 <?php page_foot();
+
+/* ---------------- contact buttons for a shop: WhatsApp (mobiles only) + Call ---------------- */
+function contact_buttons(array $s, string $csrf): string {
+    if (empty($s['phone'])) return '';
+    $out = '';
+    if (wa_number($s['whatsapp'] ?: $s['phone']) !== '') {
+        $out .= '<form method="post" action="admin.php" class="inline" target="_blank" onsubmit="setTimeout(()=>location.reload(),1500)">'
+              . '<input type="hidden" name="csrf" value="' . h($csrf) . '"><input type="hidden" name="act" value="wa_shop">'
+              . '<input type="hidden" name="id" value="' . (int)$s['id'] . '"><button class="btn sm">💬 WhatsApp</button></form> ';
+    }
+    return $out . '<a class="btn sm ghost" href="tel:' . h(digits($s['phone'])) . '">📞 Call</a>';
+}
 
 /* ---------------- layout ---------------- */
 function page_head(string $title): void { ?><!DOCTYPE html>
