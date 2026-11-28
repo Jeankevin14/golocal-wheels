@@ -32,7 +32,7 @@ function h($s): string { return htmlspecialchars((string)$s, ENT_QUOTES, 'UTF-8'
 
 const BIKE_TYPES = ['Scooter', 'Geared', 'Royal Enfield', 'Electric', 'Cycle'];
 const CITY_KEYS  = ['pondy' => 'Puducherry', 'chennai' => 'Chennai', 'blr' => 'Bengaluru', 'goa' => 'North Goa'];
-const BOOKING_STATUSES = ['new' => 'New', 'confirmed' => 'Confirmed', 'completed' => 'Completed', 'cancelled' => 'Cancelled'];
+const BOOKING_STATUSES = ['new' => 'Waiting for shop', 'confirmed' => 'Accepted', 'picked_up' => 'Picked up', 'completed' => 'Returned', 'cancelled' => 'Cancelled', 'refused' => 'Refused by shop'];
 
 function client_ip(): string { return substr($_SERVER['REMOTE_ADDR'] ?? '', 0, 45); }
 

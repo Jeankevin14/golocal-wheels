@@ -289,7 +289,7 @@ async function api(action,body){
   if(!j)throw new Error('The server did not answer. Please try again.');
   if(!j.ok)throw new Error(j.error||'Something went wrong.');
   return j;}
-const STATUS={new:['Waiting for shop','#7a5600','#fff4d6'],confirmed:['Confirmed','#1d6b45','#e8f7ef'],completed:['Completed','#1a56b8','#e8f0fe'],cancelled:['Cancelled','#8a1c12','#fdecea']};
+const STATUS={new:['Waiting for shop','#7a5600','#fff4d6'],confirmed:['Accepted by shop','#1d6b45','#e8f7ef'],picked_up:['Picked up','#1a56b8','#e8f0fe'],completed:['Returned','#1a56b8','#e8f0fe'],cancelled:['Cancelled','#8a1c12','#fdecea'],refused:['Not available – shop refused','#8a1c12','#fdecea']};
 const stTag=s=>{const x=STATUS[s]||STATUS.new;return `<span style="background:${x[2]};color:${x[1]};padding:2px 8px;border-radius:999px;font-size:12px;font-weight:600">${x[0]}</span>`;};
 
 function openBook(id){const s=SHOPS.find(x=>x.id===id);const today=new Date(Date.now()-new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);map.closePopup();
@@ -303,10 +303,18 @@ function openBook(id){const s=SHOPS.find(x=>x.id===id);const today=new Date(Date
   <label><input type="checkbox" name="helmet" style="width:auto"> Extra helmet for pillion (+₹50/day)</label>
   <div class="total"><span>Estimated total</span><b id="tot"></b></div>
   <div class="meta" id="dep" style="margin:-6px 0 12px"></div>
+  <div class="warn" id="avail" style="display:none;margin-bottom:12px"></div>
   <button class="btn" type="submit" id="bbtn">Confirm booking request</button></form><div id="bres"></div>`);
   const f=$('#bf');const calc=()=>{const b=s.bikes[f.bike.value],d=Math.max(1,+f.days.value||1);$('#tot').textContent=rupee(b.day*d+(f.helmet.checked?50*d:0));
     $('#dep').textContent=b.deposit?`Plus a refundable deposit of ${rupee(b.deposit)}, paid at the shop.`:'';};
-  f.oninput=calc;calc();
+  /* check that the bike is free on the chosen days (the server checks again when booking) */
+  const avail=async()=>{if(!API)return;const b=s.bikes[f.bike.value],d=Math.max(1,+f.days.value||1),n=++avail.n,box=$('#avail'),btn=$('#bbtn');
+    if(!f.date.value){box.style.display='none';return;}
+    try{const r=await api('availability',{bike_id:b.id,date:f.date.value,days:d});if(n!==avail.n||!$('#bf'))return;
+      box.style.display=r.available?'none':'block';box.textContent=r.available?'':'This bike is already booked on some of those days. Please choose other dates or another bike.';
+      btn.disabled=!r.available;}catch(err){box.style.display='none';btn.disabled=false;}};
+  avail.n=0;
+  f.oninput=()=>{calc();clearTimeout(avail.t);avail.t=setTimeout(avail,300);};calc();avail();
   f.onsubmit=async e=>{e.preventDefault();const b=s.bikes[f.bike.value],d=Math.max(1,+f.days.value);
     let bk;
     if(API){

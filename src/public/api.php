@@ -1,7 +1,9 @@
 <?php
 /* GoLocal Wheels – data for the website (shops, bookings, new shop requests) */
 define('GLW', 1);
-require (require __DIR__ . '/_app_path.php') . '/lib/db.php';
+$glwApp = require __DIR__ . '/_app_path.php';
+require $glwApp . '/lib/db.php';
+require $glwApp . '/lib/booking.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -30,7 +32,7 @@ try {
         $shops = $db->query("SELECT id, city, name, area, lat, lng, phone, whatsapp, open_time, close_time, rating, is_sample
                              FROM shops WHERE status='approved' ORDER BY id")->fetchAll();
         $bikes = $db->query("SELECT b.id, b.shop_id, b.type, b.model, b.price_day, b.price_hour, b.deposit
-                             FROM bikes b JOIN shops s ON s.id=b.shop_id WHERE s.status='approved' ORDER BY b.price_day")->fetchAll();
+                             FROM bikes b JOIN shops s ON s.id=b.shop_id WHERE s.status='approved' AND b.active=1 ORDER BY b.price_day")->fetchAll();
         $by = [];
         foreach ($bikes as $b) $by[$b['shop_id']][] = ['id' => (int)$b['id'], 'type' => $b['type'], 'model' => $b['model'],
             'day' => (int)$b['price_day'], 'hr' => (int)$b['price_hour'], 'deposit' => (int)$b['deposit']];
@@ -44,6 +46,21 @@ try {
                 'sample' => (bool)$s['is_sample'], 'bikes' => $by[$s['id']]];
         }
         out(['ok' => true, 'sample' => $anySample, 'shops' => $res]);
+    }
+
+    /* ---------- is a bike free on these dates? ---------- */
+    if ($action === 'availability' && $method === 'POST') {
+        $in = body();
+        $date = str($in['date'] ?? '', 10);
+        $days = (int)($in['days'] ?? 0);
+        $d = DateTime::createFromFormat('Y-m-d', $date);
+        if (!$d || $d->format('Y-m-d') !== $date || $days < 1 || $days > 30) fail('Please choose a date and 1 to 30 days.');
+        $q = $db->prepare("SELECT b.id, b.qty FROM bikes b JOIN shops s ON s.id=b.shop_id WHERE b.id=? AND b.active=1 AND s.status='approved'");
+        $q->execute([(int)($in['bike_id'] ?? 0)]);
+        $bike = $q->fetch();
+        if (!$bike) out(['ok' => true, 'available' => false, 'free' => 0]);
+        $free = bike_free_units($db, (int)$bike['id'], (int)$bike['qty'], $date, $days);
+        out(['ok' => true, 'available' => $free > 0, 'free' => $free]);
     }
 
     /* ---------- create a booking ---------- */
@@ -68,11 +85,16 @@ try {
         $q->execute([client_ip()]);
         if ((int)$q->fetchColumn() >= MAX_BOOKINGS_PER_HOUR) fail('Too many bookings from this device. Please try again later.', 429);
 
+        $db->beginTransaction();   // lock this bike while we check its dates, so two people cannot book the last one at once
         $q = $db->prepare("SELECT b.*, s.name AS shop_name, s.area, s.phone AS shop_phone, s.whatsapp AS shop_wa
-                           FROM bikes b JOIN shops s ON s.id=b.shop_id WHERE b.id=? AND s.status='approved'");
+                           FROM bikes b JOIN shops s ON s.id=b.shop_id WHERE b.id=? AND b.active=1 AND s.status='approved' FOR UPDATE");
         $q->execute([$bikeId]);
         $bike = $q->fetch();
-        if (!$bike) fail('This bike is no longer available.');
+        if (!$bike) { $db->rollBack(); fail('This bike is no longer available.'); }
+        if (bike_free_units($db, (int)$bike['id'], (int)$bike['qty'], $date, $days) < 1) {
+            $db->rollBack();
+            fail('This bike is already booked on some of those days. Please choose other dates or another bike.', 409);
+        }
 
         $total = $bike['price_day'] * $days + ($helmet ? 50 * $days : 0);   // price always taken from the database
         $code = '';
@@ -84,6 +106,7 @@ try {
         $db->prepare("INSERT INTO bookings (code, shop_id, bike_id, bike_model, customer_name, customer_phone, pickup_date, days, helmet, price_day, total, ip)
                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
            ->execute([$code, $bike['shop_id'], $bike['id'], $bike['model'], $name, $phone, $date, $days, $helmet, $bike['price_day'], $total, client_ip()]);
+        $db->commit();
 
         send_alert("New booking $code – {$bike['shop_name']}",
             "New booking on " . SITE_NAME . "\n\nBooking ID: $code\nShop: {$bike['shop_name']} ({$bike['area']})\nShop phone: {$bike['shop_phone']}\n" .
@@ -145,6 +168,7 @@ try {
 
     fail('Unknown request.', 404);
 } catch (Throwable $e) {
+    if (isset($db) && $db->inTransaction()) $db->rollBack();
     error_log('GLW api: ' . $e->getMessage());
     fail('Server error. Please try again.', 500);
 }

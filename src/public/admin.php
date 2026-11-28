@@ -1,7 +1,9 @@
 <?php
 /* GoLocal Wheels – ADMIN PANEL (golocalwheels.com/admin.php) */
 define('GLW', 1);
-require (require __DIR__ . '/_app_path.php') . '/lib/db.php';
+$glwApp = require __DIR__ . '/_app_path.php';
+require $glwApp . '/lib/db.php';
+require $glwApp . '/lib/booking.php';
 
 header('X-Frame-Options: DENY');
 header('X-Content-Type-Options: nosniff');
@@ -67,6 +69,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $id = (int)($_POST['id'] ?? 0);
 
     if ($act === 'booking_status' && isset(BOOKING_STATUSES[$_POST['status'] ?? ''])) {
+        $q = $db->prepare('SELECT b.status, b.bike_id, b.pickup_date, b.days, k.qty FROM bookings b LEFT JOIN bikes k ON k.id=b.bike_id WHERE b.id=?');
+        $q->execute([$id]); $old = $q->fetch();
+        // bringing back a cancelled or refused booking must not double-book the bike
+        if ($old && $old['qty'] !== null && in_array($_POST['status'], HOLDING_STATUSES, true) && !in_array($old['status'], HOLDING_STATUSES, true)
+            && bike_free_units($db, (int)$old['bike_id'], (int)$old['qty'], $old['pickup_date'], (int)$old['days'], $id) < 1) {
+            go('view=bookings&f=' . urlencode($_GET['f'] ?? ''), '!This bike is already booked on those days, so this booking cannot be made active again.');
+        }
         $db->prepare('UPDATE bookings SET status=?, admin_note=? WHERE id=?')->execute([$_POST['status'], mb_substr(trim($_POST['note'] ?? ''), 0, 255), $id]);
         go('view=bookings&f=' . urlencode($_GET['f'] ?? ''), 'Booking updated.');
     }
@@ -384,7 +393,7 @@ main{max-width:1100px;margin:0 auto;padding:20px}h2{margin:6px 0 14px}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:12px 0;font-size:14px}
 .muted{color:var(--muted);font-size:13px}.code{font-size:17px}.total{font-size:22px;font-weight:800}
 .st{font-size:12px;padding:2px 9px;border-radius:999px;font-weight:600;background:#eee}
-.st-new{background:#fde7b0}.st-confirmed,.st-approved{background:#d6f0e0;color:#1d6b45}.st-completed{background:#dde7fb;color:#1a56b8}.st-cancelled,.st-hidden{background:#f3d6d2;color:#8a1c12}.st-pending{background:#fde7b0}
+.st-new{background:#fde7b0}.st-confirmed,.st-approved{background:#d6f0e0;color:#1d6b45}.st-completed,.st-picked_up{background:#dde7fb;color:#1a56b8}.st-cancelled,.st-hidden,.st-refused{background:#f3d6d2;color:#8a1c12}.st-pending{background:#fde7b0}
 .tag{font-size:11px;background:#eee;border-radius:6px;padding:1px 6px;color:var(--muted)}
 .actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
 .btn{background:var(--mustard);border:none;padding:10px 16px;border-radius:10px;font-weight:600;cursor:pointer;color:var(--ink);text-decoration:none;display:inline-block;font:inherit;font-weight:600}

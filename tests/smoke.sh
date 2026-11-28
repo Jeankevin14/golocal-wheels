@@ -24,6 +24,15 @@ check "Booking is saved and gets an ID" "[[ '$code' =~ ^GL[0-9]{6}$ ]]"
 status=$(curl -fsS -X POST "$BASE_URL/api.php?action=status" -d "{\"codes\":[\"$code\"]}")
 check "Booking status can be read"      "echo '$status' | grep -q '\"status\":\"new\"'"
 
+avail_busy=$(curl -fsS -X POST "$BASE_URL/api.php?action=availability" -d "{\"bike_id\":$bike_id,\"date\":\"$TOMORROW\",\"days\":1}")
+check "Booked days show as not free"    "echo '$avail_busy' | grep -q '\"available\":false'"
+LATER=$(date -d '+60 days' +%F 2>/dev/null || date -v+60d +%F)
+avail_free=$(curl -fsS -X POST "$BASE_URL/api.php?action=availability" -d "{\"bike_id\":$bike_id,\"date\":\"$LATER\",\"days\":1}")
+check "Other days are still free"       "echo '$avail_free' | grep -q '\"available\":true'"
+double_code=$(curl -s -o /dev/null -w '%{http_code}' -X POST "$BASE_URL/api.php?action=book" \
+  -d "{\"bike_id\":$bike_id,\"name\":\"Second Person\",\"phone\":\"9876500000\",\"date\":\"$TOMORROW\",\"days\":1}")
+check "Double booking is refused"       "[ '$double_code' = 409 ]"
+
 bad_date=$(curl -sS -X POST "$BASE_URL/api.php?action=book" -d "{\"bike_id\":$bike_id,\"name\":\"T U\",\"phone\":\"9876543210\",\"date\":\"2020-01-01\",\"days\":1}")
 check "Past pickup date is refused"     "echo '$bad_date' | grep -q '\"ok\":false'"
 
