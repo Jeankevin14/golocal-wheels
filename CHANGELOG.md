@@ -8,6 +8,7 @@ All notable changes to GoLocal Wheels. Format: [Keep a Changelog](https://keepac
 - Bikes can be switched off (not bookable) without deleting them.
 - Clearer booking steps: Waiting for shop → Accepted → Picked up → Returned, or Refused / Cancelled.
 - Database table for shop owner logins (used by the shop panel in the next update).
+- App icon from the GoLocal Wheels logo: shows in browser tabs, on the Mac Dock and on phone home screens (favicon, Apple touch icon and web app manifest).
 - Admin panel: 💬 WhatsApp and 📞 Call buttons for every shop. WhatsApp opens a ready, professional intro message from John; the panel notes who was messaged. "Message next shop" goes through the list one by one. Landline numbers show Call only.
 
 ## [1.1.0] – 2026-11-24

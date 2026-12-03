@@ -416,7 +416,7 @@ function contact_buttons(array $s, string $csrf): string {
 /* ---------------- layout ---------------- */
 function page_head(string $title): void { ?><!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
-<title><?= h($title) ?> – GoLocal Wheels</title><link rel="icon" href="logo-icon.png">
+<title><?= h($title) ?> – GoLocal Wheels</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <style>
 :root{--ink:#14100c;--orange:#d2461f;--mustard:#e8a21e;--muted:#667085;--line:#e6e1d6;--bg:#fbf8f1}
 *{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);font-size:15px}

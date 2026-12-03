@@ -42,6 +42,8 @@ check "Deploy hook needs a token"       "[ \"\$(curl -s -o /dev/null -w '%{http_
 check "Migrate endpoint needs a token"  "[ \"\$(curl -s -o /dev/null -w '%{http_code}' -X POST '$BASE_URL/migrate.php')\" = 403 ]"
 home_page=$(curl -fsS "$BASE_URL/index.html")
 check "Home page loads"                 "grep -q 'GoLocal' <<< \"\$home_page\""
+icon_code=$(curl -s -o /dev/null -w '%{http_code}' "$BASE_URL/icons/apple-touch-icon.png")
+check "App icon loads"                  "[ '$icon_code' = 200 ]"
 soon_page=$(curl -fsS "$BASE_URL/coming-soon.html")
 check "Coming soon page loads"          "grep -q 'Launching soon' <<< \"\$soon_page\""
 

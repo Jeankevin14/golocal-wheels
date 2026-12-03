@@ -14,6 +14,9 @@ DirectoryIndex coming-soon.html index.html
   RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [L,R=301]
 </IfModule>
 
+# App manifest (for the installed-app name and icon)
+AddType application/manifest+json .webmanifest
+
 # Private files that must never be downloaded
 <FilesMatch "^(_app_path|config|db)\.php$|^shops-research\.json$|^\.ftp-deploy|^\.env|\.sql(\.gz)?$">
   Require all denied
