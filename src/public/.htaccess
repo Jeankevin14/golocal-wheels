@@ -1,6 +1,14 @@
 # GoLocal Wheels – web root rules
 Options -Indexes
 
+# Hosting bot check ("Verifying that you are not a robot", LiteSpeed/ALTCHA):
+# off for visitors, the website and GitHub's auto-update; still on for the admin login.
+<IfModule LiteSpeed>
+  RewriteEngine On
+  RewriteCond %{REQUEST_URI} !^/admin\.php
+  RewriteRule .* - [E=verifycaptcha:off]
+</IfModule>
+
 # Homepage shows the "coming soon" page until launch.
 # The full site stays reachable at /index.html for testing.
 # To launch: delete the next line.
