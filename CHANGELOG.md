@@ -8,6 +8,8 @@ All notable changes to GoLocal Wheels. Format: [Keep a Changelog](https://keepac
 - Bikes can be switched off (not bookable) without deleting them.
 - Clearer booking steps: Waiting for shop → Accepted → Picked up → Returned, or Refused / Cancelled.
 - Database table for shop owner logins (used by the shop panel in the next update).
+- Admin Dashboard: after login you see bookings waiting, pickups today, this month's bookings, shops to contact and shops on the website, plus upcoming pickups and the latest shop notes. New login page with the logo.
+- Faster loading: map library and font served from our own server, smaller header logo, longer browser caching. Smoother speedometer needle on the coming-soon page.
 - Cleaner admin panel: even spacing, buttons that line up, one height for all buttons and fields, shops shown as cards on phones, one-line menu and filters.
 - WhatsApp button now copies the message and opens the chat; you paste it, so the emojis arrive correctly (WhatsApp breaks emojis in pre-typed link text). New "📋 Copy message" button.
 - Visitors no longer see the hosting "I'm not a robot" check (kept on for the admin login).

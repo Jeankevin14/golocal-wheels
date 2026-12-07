@@ -30,7 +30,7 @@ function check_csrf(): void { if (!hash_equals($_SESSION['csrf'] ?? '', $_POST['
 function go(string $q = '', string $flash = ''): void { if ($flash) $_SESSION['flash'] = $flash; header('Location: admin.php' . ($q ? '?' . $q : '')); exit; }
 
 /* ---------------- login / logout ---------------- */
-$view = $_GET['view'] ?? 'bookings';
+$view = $_GET['view'] ?? 'dashboard';
 if (($_GET['do'] ?? '') === 'logout') { $_SESSION = []; session_destroy(); go(); }
 
 if (empty($_SESSION['admin_id'])) {
@@ -54,7 +54,8 @@ if (empty($_SESSION['admin_id'])) {
     $flash = $_SESSION['flash'] ?? ''; unset($_SESSION['flash']);
     if (!$err && $flash) $err = ltrim($flash, '!');
     page_head('Admin login'); ?>
-    <div class="login"><h1><span class="go">GoLocal</span> <span class="wh">Wheels</span></h1><p class="muted">Admin login</p>
+    <div class="login"><div class="login-brand"><img src="/icons/apple-touch-icon.png" alt="" width="64" height="64"><div><h1><span class="go">GoLocal</span> <span class="wh">Wheels</span></h1><p class="muted">Admin Dashboard</p></div></div>
+    <p class="login-hint">Log in to manage bookings, shops and WhatsApp messages.</p>
     <?php if ($err): ?><div class="flash bad"><?= h($err) ?></div><?php endif; ?>
     <form method="post"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>">
     <label>Username</label><input name="username" required autocomplete="username">
@@ -215,6 +216,7 @@ page_head('Admin');
 ?>
 <header><div class="logo"><img src="logo-icon.png" alt=""> <span class="go">GoLocal</span><span class="wh">Wheels</span> <small>Admin</small></div>
 <nav>
+  <a class="<?= $view === 'dashboard' ? 'on' : '' ?>" href="?view=dashboard">Dashboard</a>
   <a class="<?= $view === 'bookings' ? 'on' : '' ?>" href="?view=bookings">Bookings<?= $counts['nb'] ? ' <b class="badge">' . (int)$counts['nb'] . '</b>' : '' ?></a>
   <a class="<?= in_array($view, ['shops', 'shop']) ? 'on' : '' ?>" href="?view=shops">Shops<?= $counts['ps'] ? ' <b class="badge">' . (int)$counts['ps'] . '</b>' : '' ?></a>
   <a class="<?= $view === 'account' ? 'on' : '' ?>" href="?view=account">Account</a>
@@ -224,7 +226,49 @@ page_head('Admin');
 <main>
 <?php if ($flash): ?><div class="flash <?= $flash[0] === '!' ? 'bad' : 'good' ?>"><?= h(ltrim($flash, '!')) ?></div><?php endif; ?>
 
-<?php if ($view === 'bookings'):
+<?php if ($view === 'dashboard'):
+    $today = date('Y-m-d');
+    $st = $db->query("SELECT
+        (SELECT COUNT(*) FROM bookings WHERE status='new') waiting,
+        (SELECT COUNT(*) FROM bookings WHERE status IN ('new','confirmed') AND pickup_date=CURDATE()) today,
+        (SELECT COUNT(*) FROM bookings WHERE status IN ('new','confirmed') AND pickup_date BETWEEN CURDATE() AND DATE_ADD(CURDATE(), INTERVAL 7 DAY)) week,
+        (SELECT COALESCE(SUM(total),0) FROM bookings WHERE status NOT IN ('cancelled','refused') AND created_at >= DATE_FORMAT(CURDATE(),'%Y-%m-01')) month_value,
+        (SELECT COUNT(*) FROM shops WHERE status='pending') to_call,
+        (SELECT COUNT(*) FROM shops WHERE status='approved') live,
+        (SELECT COUNT(DISTINCT shop_id) FROM shop_comments WHERE note=" . $db->quote(WA_INTRO_NOTE) . ") messaged")->fetch();
+    $upcoming = $db->query("SELECT b.code, b.customer_name, b.bike_model, b.pickup_date, b.days, b.status, s.name shop_name FROM bookings b JOIN shops s ON s.id=b.shop_id
+                            WHERE b.status IN ('new','confirmed') AND b.pickup_date >= CURDATE() ORDER BY b.pickup_date, b.id LIMIT 6")->fetchAll();
+    $notes = $db->query("SELECT c.note, c.created_at, c.approved, s.id, s.name FROM shop_comments c JOIN shops s ON s.id=c.shop_id ORDER BY c.id DESC LIMIT 6")->fetchAll();
+    $hour = (int)date('G'); ?>
+  <div class="page-head"><div><h2><?= $hour < 12 ? 'Good morning' : ($hour < 17 ? 'Good afternoon' : 'Good evening') ?> 👋</h2><p class="muted" style="margin:4px 0 0"><?= h(date('l, d F Y')) ?></p></div>
+    <div class="btns"><a class="btn ghost" href="?view=shop">+ Add shop</a><a class="btn" href="?view=shops&f=pending">💬 Contact shops</a></div></div>
+
+  <div class="stats">
+    <a class="stat<?= $st['waiting'] ? ' hot' : '' ?>" href="?view=bookings&f=new"><span class="n"><?= (int)$st['waiting'] ?></span><span class="l">Bookings waiting for shop</span></a>
+    <a class="stat" href="?view=bookings"><span class="n"><?= (int)$st['today'] ?></span><span class="l">Pickups today</span><span class="s"><?= (int)$st['week'] ?> in the next 7 days</span></a>
+    <a class="stat" href="?view=bookings"><span class="n">₹<?= number_format((float)$st['month_value']) ?></span><span class="l">Bookings this month</span><span class="s">not counting cancelled</span></a>
+    <a class="stat" href="?view=shops&f=pending"><span class="n"><?= (int)$st['to_call'] ?></span><span class="l">Shops to contact</span><span class="s"><?= (int)$st['messaged'] ?> messaged on WhatsApp</span></a>
+    <a class="stat good-stat" href="?view=shops&f=approved"><span class="n"><?= (int)$st['live'] ?></span><span class="l">Shops on the website</span></a>
+  </div>
+
+  <div class="dash-cols">
+    <div class="card"><div class="row card-head"><h3>Upcoming pickups</h3><a class="muted" href="?view=bookings">All bookings →</a></div>
+      <?php if (!$upcoming): ?><p class="muted">No upcoming pickups yet.</p><?php endif; ?>
+      <?php foreach ($upcoming as $b): ?>
+      <div class="li"><div><b><?= h($b['customer_name']) ?></b> · <?= h($b['bike_model']) ?><div class="muted"><?= h($b['shop_name']) ?> · <?= h($b['code']) ?></div></div>
+        <div class="r"><b><?= h($b['pickup_date'] === $today ? 'Today' : date('D d M', strtotime($b['pickup_date']))) ?></b><div><span class="st st-<?= h($b['status']) ?>"><?= h(BOOKING_STATUSES[$b['status']]) ?></span></div></div></div>
+      <?php endforeach; ?>
+    </div>
+    <div class="card"><div class="row card-head"><h3>Latest shop notes</h3><a class="muted" href="?view=shops&f=all">All shops →</a></div>
+      <?php if (!$notes): ?><p class="muted">No notes yet. Message or call a shop to get started.</p><?php endif; ?>
+      <?php foreach ($notes as $n): ?>
+      <a class="li" href="?view=shop&id=<?= (int)$n['id'] ?>#calls"><div><b><?= h($n['name']) ?></b><?= $n['approved'] ? ' <span class="st st-approved">Approved</span>' : '' ?><div class="muted"><?= h(mb_strimwidth($n['note'], 0, 80, '…')) ?></div></div>
+        <div class="r muted"><?= h(date('d M, g:i A', strtotime($n['created_at']))) ?></div></a>
+      <?php endforeach; ?>
+    </div>
+  </div>
+
+<?php elseif ($view === 'bookings'):
     $f = $_GET['f'] ?? '';
     $sql = 'SELECT b.*, s.name shop_name, s.area, s.phone shop_phone, s.whatsapp shop_wa FROM bookings b JOIN shops s ON s.id=b.shop_id';
     $args = [];
@@ -483,6 +527,18 @@ td.contact{white-space:nowrap}td.manage{white-space:nowrap;width:1%}
 .note{max-width:260px;font-size:13px}
 .approve{display:flex!important;gap:10px;align-items:flex-start;color:var(--ink)!important;font-size:14px!important;background:#e8f7ef;padding:12px 14px;border-radius:10px;margin:12px 0}.approve input{width:auto!important;min-height:0;margin-top:3px}
 .history{margin-top:16px;display:flex;flex-direction:column;gap:8px}.cm{border-left:3px solid var(--line);padding:8px 12px;background:#faf8f3;border-radius:6px;font-size:14px}.cm.ok{border-left-color:#2e9e6a;background:#eef8f2}
+/* dashboard */
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:16px;margin-bottom:24px}
+.stat{display:flex;flex-direction:column;gap:4px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:18px 20px;text-decoration:none;color:var(--ink);transition:border-color .15s,box-shadow .15s,transform .15s}
+.stat:hover{border-color:var(--mustard);box-shadow:0 6px 18px #14100c12;transform:translateY(-1px)}
+.stat .n{font-size:30px;font-weight:800;letter-spacing:-.5px;line-height:1.1}.stat .l{font-weight:600;font-size:14px}.stat .s{color:var(--muted);font-size:12.5px}
+.stat.hot{border-color:#f3b54a;background:#fffaf0}.stat.hot .n{color:var(--orange)}.stat.good-stat .n{color:#1d6b45}
+.dash-cols{display:grid;grid-template-columns:1fr 1fr;gap:16px}.dash-cols .card{margin:0}
+.card-head{margin-bottom:8px}.card-head a{text-decoration:none}.card-head a:hover{color:var(--ink)}
+.li{display:flex;justify-content:space-between;gap:12px;padding:12px 0;border-top:1px solid var(--line);text-decoration:none;color:var(--ink);font-size:14px}
+.li:first-of-type{border-top:none}a.li:hover b{text-decoration:underline}.li .r{text-align:right;white-space:nowrap;flex-shrink:0}.li .r .st{margin-top:4px}
+.login-brand{display:flex;align-items:center;gap:14px}.login-brand img{border-radius:14px}.login-brand h1{font-size:24px}.login-brand p{margin:2px 0 0}
+.login-hint{color:var(--muted);font-size:14px;margin:18px 0 4px}
 /* phones */
 @media(max-width:760px){
   header{padding:10px 16px 6px;flex-wrap:wrap;gap:6px}.logo small{display:none}nav{width:100%;margin:0 -6px}
@@ -505,6 +561,8 @@ td.contact{white-space:nowrap}td.manage{white-space:nowrap;width:1%}
   .status-form{width:100%}.status-form select,.status-form input{flex:1 1 140px}
   .flash{align-items:flex-start}
   [id]{scroll-margin-top:118px}
+  .stats{grid-template-columns:1fr 1fr;gap:12px}.stat{padding:14px 16px}.stat .n{font-size:24px}.stat:last-child:nth-child(odd){grid-column:1 / -1}
+  .dash-cols{grid-template-columns:1fr}
 }
 </style></head><body>
 <?php }

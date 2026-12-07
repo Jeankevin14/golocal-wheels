@@ -195,19 +195,21 @@
     const needle = document.getElementById('needle');
     const arc    = document.getElementById('speedArc');
     const num    = document.getElementById('speedNum');
-    let speed = 0, dir = 1;
+    let speed = 0;
     function draw() {
       needle.setAttribute('transform', `rotate(${-90 + (speed / MAX) * 180} ${CX} ${CY})`);
       arc.setAttribute('stroke-dashoffset', ARC - (speed / MAX) * ARC);
       num.textContent = Math.round(speed);
     }
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { speed = 60; draw(); return; }
-    setInterval(() => {
-      speed += dir * (2 + Math.random() * 3);
-      if (speed >= 150) { speed = 150; dir = -1; }
-      if (speed <= 0)   { speed = 0;   dir = 1; }
+    // smooth: redraw every screen frame, speeding up to 150 and easing back down every 5 seconds
+    const PERIOD = 5000;
+    function frame(t) {
+      speed = 75 * (1 - Math.cos(2 * Math.PI * (t % PERIOD) / PERIOD));
       draw();
-    }, 60);
+      requestAnimationFrame(frame);
+    }
+    requestAnimationFrame(frame);
   })();
 
   // Ride tips

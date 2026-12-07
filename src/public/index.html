@@ -11,9 +11,11 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <meta name="theme-color" content="#000000">
 <meta name="apple-mobile-web-app-title" content="GoLocal Wheels">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<!-- map library and font are served from our own server (faster than outside servers) -->
+<link rel="preload" href="/fonts/outfit-latin-variable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preconnect" href="https://tile.openstreetmap.org">
+<link rel="stylesheet" href="/assets/leaflet-1.9.4/leaflet.css">
+<style>@font-face{font-family:"Outfit";font-style:normal;font-weight:100 900;font-display:swap;src:url(/fonts/outfit-latin-variable.woff2) format("woff2")}</style>
 <style>
   :root{
     --ink:#14100c; --orange:#d2461f; --muted:#667085; --line:#e6e1d6; --bg:#fbf8f1; --card:#fff;
@@ -110,7 +112,7 @@
 </head>
 <body>
 <header>
-  <div class="logo"><img src="logo-icon.png" alt="GoLocal Wheels logo"> <span class="go">GoLocal</span><span class="wh">Wheels</span></div>
+  <div class="logo"><img src="logo-icon.png" alt="GoLocal Wheels logo" width="35" height="34"> <span class="go">GoLocal</span><span class="wh">Wheels</span></div>
   <div class="nav">
     <button onclick="openBookings()">My bookings <span id="bkCount"></span></button>
     <button onclick="openRoutes()">Ride routes</button>
@@ -161,7 +163,7 @@
 <div class="overlay" id="ov" onclick="if(event.target===this)closeM()"><div class="modal" id="modal"></div></div>
 <div class="toast" id="toast"></div>
 
-<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="/assets/leaflet-1.9.4/leaflet.js"></script>
 <script src="data.js"></script>
 <script>
 /* ---------------- SETUP ---------------- */
