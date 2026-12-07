@@ -134,7 +134,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $num = $s ? wa_number($s['whatsapp'] ?: $s['phone']) : '';
         if ($num === '') go('view=shop&id=' . $id . '#calls', '!This number looks like a landline, which has no WhatsApp. Please call instead.');
         $db->prepare('INSERT INTO shop_comments (shop_id, note, approved) VALUES (?,?,0)')->execute([$id, WA_INTRO_NOTE]);
-        header('Location: https://wa.me/' . $num . '?text=' . rawurlencode(shop_intro_message()));
+        // WhatsApp turns emojis in pre-typed link text into "�", so the chat opens empty
+        // and the page has already copied the message: the user just pastes it.
+        $_SESSION['flash'] = '📋 Message copied. In the WhatsApp chat, paste it (Cmd + V) and press Send.';
+        header('Location: https://api.whatsapp.com/send?phone=' . $num);
         exit;
     }
     if ($act === 'shop_delete') {
@@ -228,7 +231,7 @@ page_head('Admin');
     if (isset(BOOKING_STATUSES[$f])) { $sql .= ' WHERE b.status=?'; $args[] = $f; }
     $q = $db->prepare($sql . ' ORDER BY b.created_at DESC LIMIT 300'); $q->execute($args);
     $rows = $q->fetchAll(); ?>
-  <h2>Bookings</h2>
+  <div class="page-head"><h2>Bookings</h2></div>
   <div class="tabs"><a class="<?= $f === '' ? 'on' : '' ?>" href="?view=bookings">All</a>
   <?php foreach (BOOKING_STATUSES as $k => $v): ?><a class="<?= $f === $k ? 'on' : '' ?>" href="?view=bookings&f=<?= $k ?>"><?= $v ?></a><?php endforeach; ?></div>
   <?php if (!$rows): ?><p class="empty">No bookings yet.</p><?php endif; ?>
@@ -249,7 +252,7 @@ page_head('Admin');
       <a class="btn sm" target="_blank" rel="noopener" href="<?= h(wa_link($b['shop_wa'] ?: $b['shop_phone'], $msgShop)) ?>">💬 Send to shop</a>
       <a class="btn sm ghost" target="_blank" rel="noopener" href="<?= h(wa_link($b['customer_phone'], $msgCust)) ?>">💬 Confirm to customer</a>
       <a class="btn sm ghost" href="tel:<?= h(digits($b['customer_phone'])) ?>">📞 Call customer</a>
-      <form method="post" action="?view=bookings&f=<?= h($f) ?>" class="inline">
+      <form method="post" action="?view=bookings&f=<?= h($f) ?>" class="inline status-form">
         <input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="booking_status"><input type="hidden" name="id" value="<?= (int)$b['id'] ?>">
         <select name="status"><?php foreach (BOOKING_STATUSES as $k => $v): ?><option value="<?= $k ?>" <?= $b['status'] === $k ? 'selected' : '' ?>><?= $v ?></option><?php endforeach; ?></select>
         <input name="note" placeholder="Note (optional)" value="<?= h($b['admin_note']) ?>">
@@ -272,7 +275,7 @@ page_head('Admin');
     $rows = $db->query($sql)->fetchAll();
     $nSample = (int)$db->query('SELECT COUNT(*) FROM shops WHERE is_sample=1')->fetchColumn();
     $hasResearch = is_file(GLW_APP . '/data/shops-research.json'); ?>
-  <div class="row"><h2>Shops</h2><a class="btn" href="?view=shop">+ Add shop</a></div>
+  <div class="page-head"><h2>Shops</h2><a class="btn" href="?view=shop">+ Add shop</a></div>
   <?php $nr = 0;
     if ($hasResearch) { $chk = $db->prepare('SELECT 1 FROM shops WHERE city=? AND name=?');
         foreach (json_decode(file_get_contents(GLW_APP . '/data/shops-research.json'), true) ?: [] as $x) { $chk->execute([$x['city'] ?? '', $x['name'] ?? '']); if (!$chk->fetch()) $nr++; } }
@@ -283,33 +286,35 @@ page_head('Admin');
   <div class="flash warn"><?= $nSample ?> sample shops are on the site.
     <form method="post" class="inline" onsubmit="return confirm('Delete all <?= $nSample ?> sample shops? This cannot be undone.')"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="delete_samples"><button class="btn sm dark">Delete sample shops</button></form></div>
   <?php endif; ?>
-  <p class="muted">A shop appears on the website only after you contact it (WhatsApp or call), write a note and tick “Approve”.</p>
+  <p class="help">A shop appears on the website only after you contact it (WhatsApp or call), write a note and tick “Approve”.</p>
   <?php if ($f === 'pending'):
       $q = $db->prepare("SELECT s.phone, s.whatsapp FROM shops s WHERE s.status='pending' AND NOT EXISTS (SELECT 1 FROM shop_comments c WHERE c.shop_id=s.id AND c.note=?)");
       $q->execute([WA_INTRO_NOTE]);
       $toMsg = count(array_filter($q->fetchAll(), fn($c) => wa_number($c['whatsapp'] ?: $c['phone']) !== ''));
       if ($toMsg): ?>
-  <div class="flash good">💬 <b><?= $toMsg ?></b> shop(s) with a mobile number have not got the WhatsApp message yet.
-    <form method="post" class="inline" target="_blank" onsubmit="setTimeout(()=>location.reload(),1500)"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="wa_shop"><input type="hidden" name="id" value="0"><button class="btn sm dark">💬 Message next shop</button></form></div>
+  <div class="flash good"><span class="grow">💬 <b><?= $toMsg ?></b> shop(s) with a mobile number have not got the WhatsApp message yet.</span>
+    <form method="post" class="inline" target="_blank" onsubmit="waCopy()"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="wa_shop"><input type="hidden" name="id" value="0"><button class="btn sm dark">💬 Message next shop</button></form>
+    <button type="button" class="btn sm ghost" onclick="waCopy(this)">📋 Copy message</button></div>
   <?php endif; endif; ?>
   <div class="tabs"><?php foreach ($FILTERS as $k => $v): $n = $k === 'all' ? array_sum($counts) : ($counts[$k] ?? 0); ?><a class="<?= $f === $k ? 'on' : '' ?>" href="?view=shops&f=<?= $k ?>"><?= $v ?> (<?= (int)$n ?>)</a><?php endforeach; ?></div>
   <?php if (!$rows): ?><p class="empty">No shops here.</p><?php else: ?>
-  <table><tr><th>Shop</th><th>City</th><th>Bikes</th><th>Last note</th><th>Status</th><th></th></tr>
+  <table class="shops"><thead><tr><th>Shop</th><th>City</th><th>Bikes</th><th>Last note</th><?php if ($f === 'all'): ?><th>Status</th><?php endif; ?><th>Contact</th><th class="r">Manage</th></tr></thead><tbody>
   <?php foreach ($rows as $s): ?>
-    <tr><td><b><?= h($s['name']) ?></b><?= $s['is_sample'] ? ' <span class="tag">sample</span>' : '' ?><br><span class="muted"><?= h($s['area']) ?></span><br>
+    <tr><td class="shop"><b><?= h($s['name']) ?></b><?= $s['is_sample'] ? ' <span class="tag">sample</span>' : '' ?><br><span class="muted"><?= h($s['area']) ?></span><br>
       <?php if ($s['phone']): ?><?= h($s['phone']) ?><?= wa_number($s['whatsapp'] ?: $s['phone']) === '' ? ' <span class="tag">landline – call</span>' : '' ?><?php else: ?><span class="muted">No phone yet</span><?php endif; ?></td>
-    <td><?= h(CITY_KEYS[$s['city']] ?? $s['city']) ?></td>
-    <td><?= (int)$s['nbikes'] ?><?= $s['minp'] ? '<br><span class="muted">from ₹' . (int)$s['minp'] . '</span>' : '' ?></td>
-    <td class="note"><?php if ($s['last_note']): ?><?= h(mb_strimwidth($s['last_note'], 0, 90, '…')) ?><br><span class="muted"><?= h(date('d M, g:i A', strtotime($s['last_at']))) ?> · <?= (int)$s['ncomments'] ?> note(s)</span><?php else: ?><span class="muted">Not contacted yet</span><?php endif; ?></td>
-    <td><span class="st st-<?= h($s['status']) ?>"><?= h($s['status'] === 'pending' ? 'To call' : ($s['status'] === 'approved' ? 'On website' : 'Hidden')) ?></span></td>
-    <td class="nowrap"><?= contact_buttons($s, $CSRF) ?>
+    <td data-label="City"><?= h(CITY_KEYS[$s['city']] ?? $s['city']) ?></td>
+    <td data-label="Bikes"><?= (int)$s['nbikes'] ?><?= $s['minp'] ? '<br><span class="muted">from ₹' . (int)$s['minp'] . '</span>' : '' ?></td>
+    <td class="note" data-label="Last note"><?php if ($s['last_note']): ?><?= h(mb_strimwidth($s['last_note'], 0, 90, '…')) ?><br><span class="muted"><?= h(date('d M, g:i A', strtotime($s['last_at']))) ?> · <?= (int)$s['ncomments'] ?> note(s)</span><?php else: ?><span class="muted">Not contacted yet</span><?php endif; ?></td>
+    <?php if ($f === 'all'): ?><td data-label="Status"><span class="st st-<?= h($s['status']) ?>"><?= h($s['status'] === 'pending' ? 'To call' : ($s['status'] === 'approved' ? 'On website' : 'Hidden')) ?></span></td><?php endif; ?>
+    <td class="contact"><div class="btns"><?= contact_buttons($s, $CSRF) ?: '<span class="muted">Add a phone number</span>' ?></div></td>
+    <td class="manage"><div class="btns">
       <a class="btn sm ghost" href="?view=shop&id=<?= (int)$s['id'] ?>#calls">📝 Notes &amp; approve</a>
       <a class="btn sm ghost" href="?view=shop&id=<?= (int)$s['id'] ?>">Edit</a>
       <form method="post" class="inline"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="shop_status"><input type="hidden" name="id" value="<?= (int)$s['id'] ?>">
       <?php if ($s['status'] === 'approved'): ?><button class="btn sm ghost" name="status" value="hidden">Hide</button>
       <?php elseif ($s['status'] === 'hidden' && ($s['verified_at'] || $s['is_sample'])): ?><button class="btn sm ghost" name="status" value="approved">Show again</button><?php endif; ?></form>
-      <form method="post" class="inline" onsubmit="return confirm('Delete this shop, its bikes, comments and bookings?')"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="shop_delete"><input type="hidden" name="id" value="<?= (int)$s['id'] ?>"><button class="btn sm ghost">Delete</button></form></td></tr>
-  <?php endforeach; ?></table>
+      <form method="post" class="inline" onsubmit="return confirm('Delete this shop, its bikes, comments and bookings?')"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="shop_delete"><input type="hidden" name="id" value="<?= (int)$s['id'] ?>"><button class="btn sm ghost danger">Delete</button></form></div></td></tr>
+  <?php endforeach; ?></tbody></table>
   <?php endif; ?>
 
 <?php elseif ($view === 'shop'):
@@ -334,13 +339,13 @@ page_head('Admin');
   <div class="card" id="calls">
     <div class="row"><h3 style="margin:0">💬 Contact &amp; notes</h3>
       <span class="st st-<?= h($s['status']) ?>"><?= $s['status'] === 'approved' ? 'On website' : ($s['status'] === 'hidden' ? 'Hidden' : 'Not on website yet') ?></span></div>
-    <?php if ($s['phone']): ?><div class="actions" style="margin:8px 0 4px"><?= contact_buttons($s + ['id' => $id], $CSRF) ?></div><?php endif; ?>
+    <?php if ($s['phone']): ?><div class="actions" style="margin:8px 0 4px"><?= contact_buttons($s + ['id' => $id], $CSRF) ?> <button type="button" class="btn sm ghost" onclick="waCopy(this)">📋 Copy message</button></div><?php endif; ?>
     <p class="muted" style="margin:6px 0 10px"><?php if ($s['phone']): ?>Phone: <b><?= h($s['phone']) ?></b> · After they reply, write what they said below.<?php else: ?>No phone number yet – find it on Google Maps and add it below.<?php endif; ?>
       <?= $s['verified_at'] ? ' · Approved after call on ' . h(date('d M Y', strtotime($s['verified_at']))) : '' ?></p>
     <form method="post" class="form"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="comment"><input type="hidden" name="id" value="<?= $id ?>">
       <textarea name="note" rows="3" required placeholder="What did they say? e.g. “Approved by calling – spoke to owner Ravi, 12 scooters, ₹350/day, OK to list.” or “No answer, call again tomorrow.”"><?= h($draft) ?></textarea>
       <?php if ($s['status'] !== 'approved'): ?>
-      <label class="approve"><input type="checkbox" name="approve" value="1"> ✅ <b>I contacted this shop (call or WhatsApp) and they agreed to be listed.</b> Approve it and show it on the website.</label>
+      <label class="approve"><input type="checkbox" name="approve" value="1"><span>✅ <b>I contacted this shop (call or WhatsApp) and they agreed to be listed.</b> Approve it and show it on the website.</span></label>
       <?php if (!$nb): ?><div class="muted">⚠️ To approve, first add at least one bike with its price below and click <b>Save shop</b>.</div><?php endif; ?>
       <?php endif; ?>
       <div class="actions"><button class="btn dark">Save comment</button></div>
@@ -406,7 +411,7 @@ function contact_buttons(array $s, string $csrf): string {
     if (empty($s['phone'])) return '';
     $out = '';
     if (wa_number($s['whatsapp'] ?: $s['phone']) !== '') {
-        $out .= '<form method="post" action="admin.php" class="inline" target="_blank" onsubmit="setTimeout(()=>location.reload(),1500)">'
+        $out .= '<form method="post" action="admin.php" class="inline" target="_blank" onsubmit="waCopy()">'
               . '<input type="hidden" name="csrf" value="' . h($csrf) . '"><input type="hidden" name="act" value="wa_shop">'
               . '<input type="hidden" name="id" value="' . (int)$s['id'] . '"><button class="btn sm">💬 WhatsApp</button></form> ';
     }
@@ -418,41 +423,103 @@ function page_head(string $title): void { ?><!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
 <title><?= h($title) ?> – GoLocal Wheels</title><link rel="icon" href="/favicon.ico" sizes="any"><link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <style>
-:root{--ink:#14100c;--orange:#d2461f;--mustard:#e8a21e;--muted:#667085;--line:#e6e1d6;--bg:#fbf8f1}
-*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);font-size:15px}
-header{background:var(--ink);color:#fff;padding:10px 20px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;border-bottom:3px solid var(--orange)}
-.logo{font-weight:800;font-size:20px;display:flex;align-items:center;gap:8px}.logo img{height:34px}.logo small{font-weight:500;color:#aaa;font-size:13px}
+:root{--ink:#14100c;--orange:#d2461f;--mustard:#e8a21e;--muted:#667085;--line:#e6e1d6;--bg:#fbf8f1;--soft:#f6f2e9;--r:12px;--h:36px}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",sans-serif;background:var(--bg);color:var(--ink);font-size:15px;line-height:1.45}
+a{color:inherit}
+/* header */
+header{position:sticky;top:0;z-index:10;background:var(--ink);color:#fff;padding:10px 24px;display:flex;justify-content:space-between;align-items:center;gap:16px;border-bottom:3px solid var(--orange)}
+.logo{font-weight:800;font-size:20px;display:flex;align-items:center;gap:8px;white-space:nowrap}.logo img{height:34px}.logo small{font-weight:500;color:#aaa;font-size:13px}
 .go{color:var(--orange)}.wh{color:var(--mustard)}
-nav{display:flex;gap:4px;flex-wrap:wrap}nav a{color:#fff;text-decoration:none;padding:8px 12px;border-radius:10px}nav a.on,nav a:hover{background:#ffffff1f}
-.badge{background:var(--orange);color:#fff;border-radius:999px;padding:1px 7px;font-size:12px}
-main{max-width:1100px;margin:0 auto;padding:20px}h2{margin:6px 0 14px}
-.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
-.row{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin:12px 0;font-size:14px}
+nav{display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}nav::-webkit-scrollbar{display:none}
+nav a{color:#fff;text-decoration:none;padding:8px 12px;border-radius:10px;white-space:nowrap;display:inline-flex;align-items:center;gap:6px}nav a.on,nav a:hover{background:#ffffff1f}
+.badge{background:var(--orange);color:#fff;border-radius:999px;padding:1px 7px;font-size:12px;line-height:1.4}
+/* page */
+main{max-width:1160px;margin:0 auto;padding:28px 24px 48px}
+h2{margin:0;font-size:24px;letter-spacing:-.2px}h3{margin:0;font-size:18px}.form h3{margin:28px 0 4px}
+[id]{scroll-margin-top:84px}
+.page-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+main > .row:first-child{margin-bottom:20px}.row h2{margin:0}
+.help{color:var(--muted);font-size:13px;margin:0 0 16px}
+.card{background:#fff;border:1px solid var(--line);border-radius:14px;padding:20px;margin-bottom:16px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px 20px;margin:16px 0;font-size:14px}
 .muted{color:var(--muted);font-size:13px}.code{font-size:17px}.total{font-size:22px;font-weight:800}
-.st{font-size:12px;padding:2px 9px;border-radius:999px;font-weight:600;background:#eee}
+.st{display:inline-block;font-size:12px;padding:2px 10px;border-radius:999px;font-weight:600;background:#eee;white-space:nowrap}
 .st-new{background:#fde7b0}.st-confirmed,.st-approved{background:#d6f0e0;color:#1d6b45}.st-completed,.st-picked_up{background:#dde7fb;color:#1a56b8}.st-cancelled,.st-hidden,.st-refused{background:#f3d6d2;color:#8a1c12}.st-pending{background:#fde7b0}
-.tag{font-size:11px;background:#eee;border-radius:6px;padding:1px 6px;color:var(--muted)}
-.actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:10px}
-.btn{background:var(--mustard);border:none;padding:10px 16px;border-radius:10px;font-weight:600;cursor:pointer;color:var(--ink);text-decoration:none;display:inline-block;font:inherit;font-weight:600}
-.btn.sm{padding:6px 11px;font-size:13px}.btn.ghost{background:#fff;border:1px solid var(--line)}.btn.dark{background:var(--ink);color:#fff}
-form.inline{display:inline-flex;gap:6px;align-items:center;flex-wrap:wrap;margin:0}
-input,select,textarea{padding:8px 10px;border:1px solid var(--line);border-radius:9px;font:inherit;background:#fff;max-width:100%}
-.form label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}.form input,.form select,.form textarea{width:100%}
-.g2{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}@media(max-width:700px){.g2{grid-template-columns:1fr}}
-.bikes{display:flex;flex-direction:column;gap:6px;margin:8px 0}.bh,.br{display:grid;grid-template-columns:130px 1fr 80px 80px 90px 60px 40px;gap:6px;align-items:center}
+.tag{display:inline-block;font-size:11px;background:#eee;border-radius:6px;padding:1px 6px;color:var(--muted);white-space:nowrap}
+/* buttons & fields: one height everywhere */
+.actions,.btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.actions{margin-top:12px}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:0 16px;border-radius:10px;border:1px solid transparent;background:var(--mustard);color:var(--ink);font:inherit;font-weight:600;text-decoration:none;cursor:pointer;white-space:nowrap;transition:filter .15s,background .15s}
+.btn:hover{filter:brightness(.96)}
+.btn.sm{min-height:var(--h);padding:0 12px;font-size:13.5px}.btn.ghost{background:#fff;border-color:var(--line)}.btn.ghost:hover{background:var(--soft);filter:none}
+.btn.dark{background:var(--ink);color:#fff}.btn.danger{color:#b42318}.btn.danger:hover{background:#fdecea}
+form.inline{display:inline-flex;gap:8px;align-items:center;flex-wrap:wrap;margin:0}
+input,select,textarea{padding:8px 10px;border:1px solid var(--line);border-radius:10px;font:inherit;background:#fff;max-width:100%;color:var(--ink)}
+input,select{min-height:var(--h)}
+input:focus,select:focus,textarea:focus{outline:2px solid #e8a21e55;border-color:var(--mustard)}
+.form label{display:block;font-size:13px;color:var(--muted);margin:14px 0 6px}.form input,.form select,.form textarea{width:100%}.form input,.form select{min-height:40px}
+.g2{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
+.bikes{display:flex;flex-direction:column;gap:8px;margin:10px 0}.bh,.br{display:grid;grid-template-columns:130px 1fr 80px 80px 90px 60px 40px;gap:8px;align-items:center}
 .bh{font-size:12px;color:var(--muted)}.br input,.br select{width:100%}
-@media(max-width:700px){.bh{display:none}.br{grid-template-columns:1fr 1fr;border:1px solid var(--line);padding:8px;border-radius:10px}}
-table{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden}
-th,td{text-align:left;padding:10px;border-bottom:1px solid var(--line);vertical-align:top;font-size:14px}th{background:#f3eee3;font-size:13px;color:var(--muted)}
+/* tables */
+table{width:100%;border-collapse:separate;border-spacing:0;background:#fff;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+th,td{text-align:left;padding:14px 16px;border-bottom:1px solid var(--line);vertical-align:middle;font-size:14px}
+tbody tr:last-child td{border-bottom:none}tbody tr:hover td{background:#fffdf8}
+th{background:var(--soft);font-size:12px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.4px;padding-top:11px;padding-bottom:11px}
+th.r{text-align:right}td.manage .btns{justify-content:flex-end;flex-wrap:nowrap}td.contact .btns{flex-wrap:nowrap}
+td.shop b{font-size:15px}td.shop{line-height:1.5}
+td.contact{white-space:nowrap}td.manage{white-space:nowrap;width:1%}
 .nowrap{white-space:nowrap}
-.tabs{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}.tabs a{padding:6px 12px;border-radius:999px;border:1px solid var(--line);text-decoration:none;color:var(--ink);background:#fff;font-size:14px}.tabs a.on{background:var(--ink);color:#fff}
-.flash{padding:12px;border-radius:10px;margin-bottom:12px}.good{background:#e8f7ef;color:#1d6b45}.bad{background:#fdecea;color:#8a1c12}.warn{background:#fff4d6;color:#7a5600;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.empty{color:var(--muted);padding:30px;text-align:center;background:#fff;border:1px dashed var(--line);border-radius:14px}
-.login{max-width:360px;margin:12vh auto;background:#fff;border:1px solid var(--line);border-radius:16px;padding:24px}.login h1{margin:0}.login label{display:block;font-size:13px;color:var(--muted);margin:12px 0 4px}.login input{width:100%}.login .btn{width:100%;margin-top:16px}
-.narrow{max-width:420px}
-.note{max-width:280px;font-size:13px}.approve{display:flex!important;gap:8px;align-items:flex-start;color:var(--ink)!important;font-size:14px!important;background:#e8f7ef;padding:10px;border-radius:10px;margin:10px 0}.approve input{width:auto!important;margin-top:3px}
-.history{margin-top:14px;display:flex;flex-direction:column;gap:8px}.cm{border-left:3px solid var(--line);padding:6px 10px;background:#faf8f3;border-radius:6px;font-size:14px}.cm.ok{border-left-color:#2e9e6a;background:#eef8f2}
+/* filters */
+.tabs{display:flex;gap:8px;margin-bottom:16px;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}.tabs::-webkit-scrollbar{display:none}
+.tabs a{padding:7px 14px;border-radius:999px;border:1px solid var(--line);text-decoration:none;color:var(--ink);background:#fff;font-size:14px;white-space:nowrap}.tabs a:hover{background:var(--soft)}.tabs a.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+/* messages */
+.flash{display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 16px;border-radius:var(--r);margin-bottom:16px}.flash .grow{flex:1 1 260px}
+.good{background:#e8f7ef;color:#1d6b45}.bad{background:#fdecea;color:#8a1c12}.warn{background:#fff4d6;color:#7a5600}
+.empty{color:var(--muted);padding:32px;text-align:center;background:#fff;border:1px dashed var(--line);border-radius:14px}
+.login{max-width:380px;margin:12vh auto;background:#fff;border:1px solid var(--line);border-radius:16px;padding:28px}.login h1{margin:0}.login label{display:block;font-size:13px;color:var(--muted);margin:14px 0 6px}.login input{width:100%;min-height:40px}.login .btn{width:100%;margin-top:18px}
+.narrow{max-width:440px}
+.note{max-width:260px;font-size:13px}
+.approve{display:flex!important;gap:10px;align-items:flex-start;color:var(--ink)!important;font-size:14px!important;background:#e8f7ef;padding:12px 14px;border-radius:10px;margin:12px 0}.approve input{width:auto!important;min-height:0;margin-top:3px}
+.history{margin-top:16px;display:flex;flex-direction:column;gap:8px}.cm{border-left:3px solid var(--line);padding:8px 12px;background:#faf8f3;border-radius:6px;font-size:14px}.cm.ok{border-left-color:#2e9e6a;background:#eef8f2}
+/* phones */
+@media(max-width:760px){
+  header{padding:10px 16px 6px;flex-wrap:wrap;gap:6px}.logo small{display:none}nav{width:100%;margin:0 -6px}
+  main{padding:20px 16px 40px}h2{font-size:22px}
+  .g2{grid-template-columns:1fr}
+  .bh{display:none}.br{grid-template-columns:1fr 1fr;border:1px solid var(--line);padding:10px;border-radius:10px}
+  .card{padding:16px}
+  table.shops,table.shops tbody,table.shops tr,table.shops td{display:block;width:auto}
+  table.shops{border:none;background:none;border-radius:0}
+  table.shops thead{display:none}
+  table.shops tr{background:#fff;border:1px solid var(--line);border-radius:14px;padding:14px 16px;margin-bottom:12px}
+  table.shops tbody tr:hover td{background:none}
+  table.shops td{border:none;padding:4px 0;max-width:none}
+  table.shops td[data-label]{display:flex;gap:12px;font-size:14px}
+  table.shops td[data-label]::before{content:attr(data-label);color:var(--muted);font-size:13px;min-width:78px}
+  table.shops td.shop{padding-bottom:8px}
+  table.shops td.contact,table.shops td.manage{padding-top:10px;white-space:normal;width:auto}
+  table.shops td.manage .btns,table.shops td.contact .btns{justify-content:flex-start;flex-wrap:wrap}
+  table.shops td.manage{border-top:1px solid var(--line);margin-top:10px}
+  .status-form{width:100%}.status-form select,.status-form input{flex:1 1 140px}
+  .flash{align-items:flex-start}
+  [id]{scroll-margin-top:118px}
+}
 </style></head><body>
 <?php }
-function page_foot(): void { echo '</body></html>'; }
+function page_foot(): void {
+    if (!empty($_SESSION['admin_id'])) { ?>
+<textarea id="wa-msg" hidden><?= h(shop_intro_message()) ?></textarea>
+<script>
+/* Copy the WhatsApp message (pasting keeps the emojis). With a button: just copy. From a WhatsApp form: copy, then reload to show the note. */
+function waCopy(btn){
+  const t=document.getElementById('wa-msg').value;
+  const done=()=>{ if(btn){ const o=btn.textContent; btn.textContent='✓ Copied – paste in WhatsApp'; setTimeout(()=>btn.textContent=o,2500); } };
+  try{ navigator.clipboard.writeText(t).then(done,()=>{}); }catch(e){}
+  if(!btn) setTimeout(()=>location.reload(),1500);
+}
+</script>
+<?php }
+    echo '</body></html>';
+}
