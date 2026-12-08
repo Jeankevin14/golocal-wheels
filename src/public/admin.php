@@ -319,8 +319,8 @@ page_head('Admin');
   <?php foreach (BOOKING_STATUSES as $k => $v): ?><a class="<?= $f === $k ? 'on' : '' ?>" href="?view=bookings&f=<?= $k ?>"><?= $v ?></a><?php endforeach; ?></div>
   <?php if (!$rows): ?><p class="empty">No bookings yet.</p><?php endif; ?>
   <?php foreach ($rows as $b):
-      $msgShop = "Hello from GoLocal Wheels! New booking {$b['code']}: {$b['bike_model']}, pickup {$b['pickup_date']} for {$b['days']} day(s). Customer: {$b['customer_name']}, {$b['customer_phone']}. Total Rs. {$b['total']}. Please confirm.";
-      $msgCust = "Hello {$b['customer_name']}, your GoLocal Wheels booking {$b['code']} ({$b['bike_model']} at {$b['shop_name']}, {$b['area']}) on {$b['pickup_date']} is confirmed. Total Rs. {$b['total']}. Please bring your driving licence and ID.";
+      $msgShop = "Hello from GoLocal Wheels! New booking {$b['code']}: {$b['bike_model']}, pickup {$b['pickup_date']} for {$b['days']} day(s). Customer: {$b['customer_name']}, {$b['customer_phone']}. Total Rs. {$b['total']}. Please confirm. Questions? Call GoLocal Wheels: " . GLW_PHONE;
+      $msgCust = "Hello {$b['customer_name']}, your GoLocal Wheels booking {$b['code']} ({$b['bike_model']} at {$b['shop_name']}, {$b['area']}) on {$b['pickup_date']} is confirmed. Total Rs. {$b['total']}. Please bring your driving licence and ID. Need help? Call or WhatsApp GoLocal Wheels: " . GLW_PHONE;
   ?>
   <div class="card">
     <div class="row"><div><b class="code"><?= h($b['code']) ?></b> <span class="st st-<?= h($b['status']) ?>"><?= h(BOOKING_STATUSES[$b['status']]) ?></span>
@@ -679,6 +679,7 @@ td.contact{white-space:nowrap}td.manage{white-space:nowrap;width:1%}
 .li:first-of-type{border-top:none}a.li:hover b{text-decoration:underline}.li .r{text-align:right;white-space:nowrap;flex-shrink:0}.li .r .st{margin-top:4px}
 .login-brand{display:flex;align-items:center;gap:14px}.login-brand img{border-radius:14px}.login-brand h1{font-size:24px}.login-brand p{margin:2px 0 0}
 .login-hint{color:var(--muted);font-size:14px;margin:18px 0 4px}
+#navbar-progress{position:fixed;top:0;left:0;height:3px;width:0;background:var(--mustard);z-index:100;opacity:0;transition:width .2s,opacity .2s}#navbar-progress.on{opacity:1;width:80%;transition:width 4s cubic-bezier(.1,.6,.2,1)}
 /* phones */
 @media(max-width:760px){
   header{padding:10px 16px 6px;flex-wrap:wrap;gap:6px}.logo small{display:none}nav{width:100%;margin:0 -6px}
@@ -717,6 +718,49 @@ function waCopy(btn){
   try{ navigator.clipboard.writeText(t).then(done,()=>{}); }catch(e){}
   if(!btn) setTimeout(()=>location.reload(),1500);
 }
+/* Fast page switching: start loading a page when the pointer is on its link, then swap it in without a full reload. */
+(function(){
+  if(window.__fastNav) return; window.__fastNav=1;
+  const cache=new Map(), TTL=15000;
+  const bar=document.createElement('div'); bar.id='navbar-progress'; document.documentElement.appendChild(bar);
+  function target(a){
+    if(!a||!a.href||a.target||a.hasAttribute('download')||a.hasAttribute('data-full')) return null;
+    const u=new URL(a.href,location.href);
+    if(u.origin!==location.origin||u.pathname!==location.pathname||u.searchParams.has('do')) return null;
+    if(u.hash&&u.search===location.search) return null;      // jump inside this page
+    return u;
+  }
+  function load(url){
+    const c=cache.get(url); if(c&&Date.now()-c.t<TTL) return c.p;
+    const p=fetch(url,{credentials:'same-origin'}).then(r=>r.text().then(t=>({t,url:r.url,ok:r.ok&&(r.headers.get('content-type')||'').includes('text/html')})));
+    cache.set(url,{p,t:Date.now()}); p.catch(()=>cache.delete(url)); return p;
+  }
+  let hov;
+  document.addEventListener('mouseover',e=>{const u=target(e.target.closest&&e.target.closest('a')); if(!u) return; clearTimeout(hov); hov=setTimeout(()=>load(u.href),60);},{passive:true});
+  document.addEventListener('touchstart',e=>{const u=target(e.target.closest&&e.target.closest('a')); if(u) load(u.href);},{passive:true});
+  async function show(href,push){
+    bar.className='on';
+    try{
+      const r=await load(href); cache.delete(href);
+      if(!r.ok){ location.href=href; return; }
+      const doc=new DOMParser().parseFromString(r.t,'text/html');
+      document.title=doc.title; document.body.innerHTML=doc.body.innerHTML;
+      document.body.querySelectorAll('script').forEach(o=>{const n=document.createElement('script'); for(const at of o.attributes) n.setAttribute(at.name,at.value); n.text=o.text; o.replaceWith(n);});
+      if(push) history.pushState({fast:1},'',r.url);
+      const h=new URL(r.url).hash, el=h&&document.getElementById(h.slice(1));
+      el?el.scrollIntoView():window.scrollTo(0,0);
+      cache.clear();
+    }catch(err){ location.href=href; return; }
+    bar.className='';
+  }
+  document.addEventListener('click',e=>{
+    if(e.defaultPrevented||e.button||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey) return;
+    const u=target(e.target.closest&&e.target.closest('a')); if(!u) return;
+    e.preventDefault(); show(u.href,true);
+  });
+  history.replaceState({fast:1},'',location.href);
+  window.addEventListener('popstate',()=>show(location.href,false));
+})();
 </script>
 <?php }
     echo '</body></html>';

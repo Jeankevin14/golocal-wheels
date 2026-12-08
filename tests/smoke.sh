@@ -49,6 +49,8 @@ check "App icon loads"                  "[ '$icon_code' = 200 ]"
 soon_page=$(curl -fsS "$BASE_URL/coming-soon.html")
 check "Coming soon page loads"          "grep -q 'Launching soon' <<< \"\$soon_page\""
 
+check "Website shows official number"   "curl -fsS '$BASE_URL/index.html' | grep -q '919944024999'"
+
 # PG owners: admin can add one; it stays off the website (needs the CI admin user ci-admin)
 jar=$(mktemp)
 csrf=$(curl -fsS -c "$jar" -b "$jar" "$BASE_URL/admin.php" | sed -n 's/.*name="csrf" value="\([a-f0-9]*\)".*/\1/p' | head -1)

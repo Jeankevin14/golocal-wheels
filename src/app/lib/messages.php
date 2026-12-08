@@ -3,6 +3,9 @@
    To change the wording, edit the text below (*word* shows as bold in WhatsApp). */
 defined('GLW') or exit;
 
+/** GoLocal Wheels official phone / WhatsApp number. */
+const GLW_PHONE = '+91 99440 24999';
+
 /** Written to a shop's notes when the intro message is opened, so you can see who was contacted. */
 const WA_INTRO_NOTE = '💬 WhatsApp intro message sent.';
 
@@ -22,6 +25,7 @@ function shop_intro_message(): string {
         . "2️⃣ I own Two-Wheelers\n"
         . "3️⃣ I am interested in a Business Partnership\n"
         . "4️⃣ I want to know more\n\n"
+        . "📞 Call / WhatsApp: " . GLW_PHONE . "\n"
         . "🌐 https://golocalwheels.com\n\n"
         . "GoLocalWheels – Your Business, More Opportunities!";
 }

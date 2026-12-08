@@ -72,6 +72,9 @@
   .info div{background:#fff;border:1px solid var(--line);border-radius:16px;padding:18px}
   .info h3{margin:0 0 6px}
   .info ul{margin:0;padding-left:18px;color:var(--muted);font-size:14px;line-height:1.6}
+  .contact{max-width:1352px;margin:-26px auto 32px;width:calc(100% - 48px);padding:18px 22px;background:#fff;border:1px solid var(--line);border-radius:16px;display:flex;justify-content:space-between;align-items:center;gap:14px;flex-wrap:wrap}
+  .contact .muted{color:var(--muted);font-size:14px}.contact-btns{display:flex;gap:10px;flex-wrap:wrap}
+  footer a{color:inherit}
   footer{text-align:center;color:var(--muted);font-size:13px;padding:20px;border-top:1px solid var(--line)}
   /* map markers */
   .pin{background:var(--mustard);color:var(--ink);font-weight:700;font-size:12px;padding:4px 8px;border-radius:999px;border:2px solid #fff;box-shadow:0 2px 6px #0004;white-space:nowrap;position:relative;display:inline-block;transform:translate(-50%,-100%)}
@@ -158,7 +161,11 @@
 </main>
 
 <section class="info" id="tips"></section>
-<footer>© <span id="yr"></span> GoLocal Wheels · Map data © OpenStreetMap contributors</footer>
+<section class="contact" id="contact">
+  <div><b>Questions or want to list your bikes?</b><br><span class="muted">Talk to the GoLocal Wheels team</span></div>
+  <div class="contact-btns"><a class="btn" href="tel:+919944024999">📞 +91 99440 24999</a><a class="btn ghost" href="https://wa.me/919944024999" target="_blank" rel="noopener">💬 WhatsApp us</a></div>
+</section>
+<footer>© <span id="yr"></span> GoLocal Wheels · <a href="tel:+919944024999">+91 99440 24999</a> · Map data © OpenStreetMap contributors</footer>
 
 <div class="overlay" id="ov" onclick="if(event.target===this)closeM()"><div class="modal" id="modal"></div></div>
 <div class="toast" id="toast"></div>

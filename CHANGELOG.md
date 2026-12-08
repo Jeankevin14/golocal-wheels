@@ -3,6 +3,8 @@ All notable changes to GoLocal Wheels. Format: [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 ### Added
+- Official GoLocal Wheels number **+91 99440 24999**: Call and WhatsApp buttons on the website (contact box above the footer, and in the footer), a “Call / WhatsApp” line in the partner WhatsApp message, and a help line in booking messages to shops and customers. Set in one place: `GLW_PHONE` in `src/app/lib/messages.php`.
+- Faster page switching in the admin panel: a page starts loading when the pointer is on its link and is swapped in without a full reload (thin progress bar at the top). Back/forward buttons still work.
 - **Import list** button on the Shops and PG pages: add many places at once from a CSV file (columns: city, name, area, phone, whatsapp, owner_name, notes; shops can also have lat, lng). Places already in the list are skipped. Imported shops go to “To call” and stay off the website.
 - **Delete all shops** (bottom of Shops → All, type DELETE to confirm) to start a fresh shop list. PG owners are not touched.
 - A shop can be saved without a map location; the location is only required before it goes on the website.
