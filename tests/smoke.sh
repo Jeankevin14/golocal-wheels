@@ -58,7 +58,12 @@ curl -fsS -c "$jar" -b "$jar" -o /dev/null -d "csrf=$csrf&act=pg_save&id=0&name=
 pg_page=$(curl -fsS -b "$jar" "$BASE_URL/admin.php?view=pgs")
 check "Admin can add a PG owner"        "grep -q 'Smoke Test PG' <<< \"\$pg_page\""
 check "PG owners never show on website" "! curl -fsS '$BASE_URL/api.php?action=shops' | grep -q 'Smoke Test PG'"
-rm -f "$jar"
+printf 'city,name,area,phone\nChennai,Smoke Import Shop,Adyar,9876511111\nNowhere,Bad Row,,\n' > /tmp/glw-import.csv
+curl -fsS -c "$jar" -b "$jar" -o /dev/null -F "csrf=$csrf" -F act=import_csv -F kind=shop -F "file=@/tmp/glw-import.csv" "$BASE_URL/admin.php"
+shops_page=$(curl -fsS -b "$jar" "$BASE_URL/admin.php?view=shops&f=pending")
+check "Admin can import a shop list"     "grep -q 'Smoke Import Shop' <<< \"\$shops_page\""
+check "Imported shops stay off website"  "! curl -fsS '$BASE_URL/api.php?action=shops' | grep -q 'Smoke Import Shop'"
+rm -f "$jar" /tmp/glw-import.csv
 
 echo "Passed: $pass   Failed: $fail"
 [ "$fail" -eq 0 ]

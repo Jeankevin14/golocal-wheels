@@ -97,6 +97,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($approve) {
             $q = $db->prepare('SELECT COUNT(*) FROM bikes WHERE shop_id=?'); $q->execute([$id]);
             if ((int)$q->fetchColumn() === 0) { $_SESSION['note_draft'] = $note; go('view=shop&id=' . $id . '#calls', '!Add at least one bike with its price (below) and click Save shop, then approve.'); }
+            $q = $db->prepare('SELECT lat FROM shops WHERE id=?'); $q->execute([$id]);
+            if ((float)$q->fetchColumn() == 0.0) { $_SESSION['note_draft'] = $note; go('view=shop&id=' . $id . '#calls', '!Add the shop location (latitude, longitude) below and click Save shop, then approve.'); }
         }
         $db->prepare('INSERT INTO shop_comments (shop_id, note, approved) VALUES (?,?,?)')->execute([$id, $note, $approve ? 1 : 0]);
         if ($approve) {
@@ -105,24 +107,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         go('view=shop&id=' . $id . '#calls', 'Comment saved.');
     }
-    if ($act === 'import_research') {
-        $file = GLW_APP . '/data/shops-research.json';
-        $list = is_file($file) ? json_decode(file_get_contents($file), true) : null;
-        if (!is_array($list)) go('view=shops', '!The file shops-research.json was not found.');
-        $db->beginTransaction();
-        $removed = $db->exec('DELETE FROM shops WHERE is_sample=1');
-        $exists = $db->prepare('SELECT 1 FROM shops WHERE city=? AND name=?');
-        $ins = $db->prepare("INSERT INTO shops (city,name,area,lat,lng,phone,notes,status) VALUES (?,?,?,?,?,?,?,'pending')");
-        $added = 0;
-        foreach ($list as $x) {
-            if (!isset(CITY_KEYS[$x['city'] ?? ''])) continue;
-            $exists->execute([$x['city'], $x['name']]);
-            if ($exists->fetch()) continue;
-            $ins->execute([$x['city'], mb_substr($x['name'], 0, 120), mb_substr($x['area'], 0, 120), (float)$x['lat'], (float)$x['lng'], mb_substr($x['phone'] ?? '', 0, 20), mb_substr($x['notes'] ?? '', 0, 2000)]);
-            $added++;
-        }
-        $db->commit();
-        go('view=shops&f=pending', "$added shops added to “To call”. $removed sample shops removed. None of them are on the website yet.");
+    if ($act === 'import_csv') {   // add many shops or PGs from a CSV file (Excel / Google Sheets → Save as CSV)
+        $pg = ($_POST['kind'] ?? '') === 'pg';
+        $back = $pg ? 'view=pgs' : 'view=shops&f=pending';
+        $tmp = $_FILES['file']['tmp_name'] ?? '';
+        if (!$tmp || !is_uploaded_file($tmp)) go($back, '!Please choose a CSV file.');
+        [$added, $skipped, $bad] = import_places($db, $tmp, $pg);
+        go($back, "$added added." . ($skipped ? " $skipped already in the list (skipped)." : '') . ($bad ? " $bad rows had no name or an unknown city (skipped)." : '') . ($pg ? '' : ' None of them are on the website yet.'));
+    }
+    if ($act === 'shops_delete_all') {
+        if (trim($_POST['confirm'] ?? '') !== 'DELETE') go('view=shops&f=all', '!Nothing deleted. Type DELETE in capital letters to confirm.');
+        $n = $db->exec('DELETE FROM shops');   // bikes, notes and bookings of these shops go with them
+        go('view=shops&f=all', "$n shops deleted. Use “Import list” to add the new shops.");
     }
     if ($act === 'wa_shop') {
         if (!$id) {   // "Message next shop": first shop to call with a mobile number that has not been messaged yet
@@ -156,6 +152,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $loc = preg_match('/(-?\d+(?:\.\d+)?)\s*,\s*(-?\d+(?:\.\d+)?)/', $_POST['loc'] ?? '', $m) ? [(float)$m[1], (float)$m[2]] : null;
         if (!isset(CITY_KEYS[$city])) $err = 'Choose a city.';
         elseif (mb_strlen($f('name', 120)) < 2) $err = 'Enter the shop name.';
+        elseif (trim($_POST['loc'] ?? '') === '') $loc = [0.0, 0.0];   // location can be added later, before approving
         elseif (!$loc || $loc[0] < 6 || $loc[0] > 37 || $loc[1] < 68 || $loc[1] > 98) $err = 'Location must look like: 11.93452, 79.82851';
         elseif (!preg_match('/^\d{2}:\d{2}$/', $_POST['open'] ?? '') || !preg_match('/^\d{2}:\d{2}$/', $_POST['close'] ?? '')) $err = 'Enter opening and closing time.';
         $bikes = [];
@@ -171,6 +168,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $notice = '';
         if ($status === 'approved' && !$verified) { $status = 'pending'; $notice = ' It stays off the website until you call and approve it.'; }
         if (!$err && !$bikes && $status === 'approved') $err = 'An approved shop needs at least one bike.';
+        if (!$err && $loc[0] == 0.0 && $status === 'approved') $err = 'A shop on the website needs its location (latitude, longitude).';
         if ($err) { $_SESSION['form'] = $_POST; go('view=shop&id=' . $id, '!' . $err); }
         $rating = ($_POST['rating'] ?? '') === '' ? null : max(0, min(5, round((float)$_POST['rating'], 1)));
         $vals = [$city, $f('name', 120), $f('area', 120), $loc[0], $loc[1], $f('phone', 20), $f('whatsapp', 20), $f('owner_name', 80), $_POST['open'], $_POST['close'], $rating, $status, $f('notes', 2000)];
@@ -359,15 +357,9 @@ page_head('Admin');
             FROM shops s" . ($f === 'all' ? '' : ' WHERE s.status=' . $db->quote($f)) . " ORDER BY s.city DESC, s.name";
     $rows = $db->query($sql)->fetchAll();
     $nSample = (int)$db->query('SELECT COUNT(*) FROM shops WHERE is_sample=1')->fetchColumn();
-    $hasResearch = is_file(GLW_APP . '/data/shops-research.json'); ?>
-  <div class="page-head"><h2>Shops</h2><a class="btn" href="?view=shop">+ Add shop</a></div>
-  <?php $nr = 0;
-    if ($hasResearch) { $chk = $db->prepare('SELECT 1 FROM shops WHERE city=? AND name=?');
-        foreach (json_decode(file_get_contents(GLW_APP . '/data/shops-research.json'), true) ?: [] as $x) { $chk->execute([$x['city'] ?? '', $x['name'] ?? '']); if (!$chk->fetch()) $nr++; } }
-    if ($nr): ?>
-  <div class="flash warn">📋 A list of <?= $nr ?> real bike rental shops (Pondicherry + Chennai) is ready to add. They go to “To call” and do NOT show on the website until you call and approve them.<?= $nSample ? ' The ' . $nSample . ' sample shops will be removed.' : '' ?>
-    <form method="post" class="inline" onsubmit="return confirm('Add the researched shops<?= $nSample ? ' and remove the sample shops' : '' ?>?')"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="import_research"><button class="btn sm dark">Add shop list</button></form></div>
-  <?php elseif ($nSample): ?>
+    ?>
+  <div class="page-head"><h2>Shops</h2><div class="btns"><?= import_button('shop', $CSRF) ?><a class="btn" href="?view=shop">+ Add shop</a></div></div>
+  <?php if ($nSample): ?>
   <div class="flash warn"><?= $nSample ?> sample shops are on the site.
     <form method="post" class="inline" onsubmit="return confirm('Delete all <?= $nSample ?> sample shops? This cannot be undone.')"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="delete_samples"><button class="btn sm dark">Delete sample shops</button></form></div>
   <?php endif; ?>
@@ -401,6 +393,13 @@ page_head('Admin');
       <form method="post" class="inline" onsubmit="return confirm('Delete this shop, its bikes, comments and bookings?')"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="shop_delete"><input type="hidden" name="id" value="<?= (int)$s['id'] ?>"><button class="btn sm ghost danger">Delete</button></form></div></td></tr>
   <?php endforeach; ?></tbody></table>
   <?php endif; ?>
+  <?php if ($f === 'all' && $rows): ?>
+  <details class="card danger-zone"><summary>🗑️ Delete all shops</summary>
+    <p>This deletes <b>all <?= count($rows) ?> shops</b> with their bikes, notes and bookings. It cannot be undone. PG owners are not touched.</p>
+    <form method="post" class="inline" onsubmit="return confirm('Really delete ALL shops?')"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="shops_delete_all">
+      <input name="confirm" placeholder="Type DELETE" autocomplete="off" required> <button class="btn sm danger-solid">Delete all shops</button></form>
+  </details>
+  <?php endif; ?>
 
 <?php elseif ($view === 'shop'):
     $id = (int)($_GET['id'] ?? 0);
@@ -411,7 +410,7 @@ page_head('Admin');
         $q = $db->prepare('SELECT * FROM bikes WHERE shop_id=? ORDER BY id'); $q->execute([$id]); $bikes = $q->fetchAll();
         $q = $db->prepare('SELECT * FROM shop_comments WHERE shop_id=? ORDER BY id DESC'); $q->execute([$id]); $comments = $q->fetchAll();
     }
-    $loc = $s['lat'] !== '' ? rtrim(rtrim($s['lat'], '0'), '.') . ', ' . rtrim(rtrim($s['lng'], '0'), '.') : '';
+    $loc = $s['lat'] !== '' && (float)$s['lat'] != 0.0 ? rtrim(rtrim($s['lat'], '0'), '.') . ', ' . rtrim(rtrim($s['lng'], '0'), '.') : '';
     if (!empty($_SESSION['form'])) { $F = $_SESSION['form']; unset($_SESSION['form']);
         foreach (['city', 'name', 'area', 'phone', 'whatsapp', 'owner_name', 'rating', 'status', 'notes'] as $k) $s[$k] = $F[$k] ?? $s[$k];
         $s['open_time'] = $F['open'] ?? $s['open_time']; $s['close_time'] = $F['close'] ?? $s['close_time']; $loc = $F['loc'] ?? $loc;
@@ -446,7 +445,7 @@ page_head('Admin');
       <div><label>Shop name</label><input name="name" required value="<?= h($s['name']) ?>"></div>
       <div><label>City</label><select name="city"><?php foreach (CITY_KEYS as $k => $v): ?><option value="<?= $k ?>" <?= $s['city'] === $k ? 'selected' : '' ?>><?= $v ?></option><?php endforeach; ?></select></div>
       <div><label>Area / street</label><input name="area" required value="<?= h($s['area']) ?>"></div>
-      <div><label>Location (latitude, longitude)</label><input name="loc" required placeholder="11.93452, 79.82851" value="<?= h($loc) ?>"><small class="muted">Google Maps → right-click the shop → copy the numbers. <?php if ($loc): ?><a target="_blank" rel="noopener" href="https://www.google.com/maps?q=<?= h(rawurlencode($loc)) ?>">Check this pin ↗</a><?php endif; ?></small></div>
+      <div><label>Location (latitude, longitude) – needed before it goes on the website</label><input name="loc" placeholder="11.93452, 79.82851" value="<?= h($loc) ?>"><small class="muted">Google Maps → right-click the shop → copy the numbers. <?php if ($loc): ?><a target="_blank" rel="noopener" href="https://www.google.com/maps?q=<?= h(rawurlencode($loc)) ?>">Check this pin ↗</a><?php endif; ?></small></div>
       <div><label>Phone</label><input name="phone" value="<?= h($s['phone']) ?>"></div>
       <div><label>WhatsApp (if different)</label><input name="whatsapp" value="<?= h($s['whatsapp']) ?>"></div>
       <div><label>Owner name</label><input name="owner_name" value="<?= h($s['owner_name']) ?>"></div>
@@ -488,7 +487,7 @@ page_head('Admin');
                                (SELECT created_at FROM pg_comments WHERE pg_id=p.id ORDER BY id DESC LIMIT 1) last_at,
                                (SELECT COUNT(*) FROM pg_comments WHERE pg_id=p.id) ncomments
                         FROM pgs p" . ($f === 'all' ? '' : ' WHERE p.status=' . $db->quote($f)) . " ORDER BY p.city DESC, p.name")->fetchAll(); ?>
-  <div class="page-head"><h2>PG owners</h2><a class="btn" href="?view=pg">+ Add PG</a></div>
+  <div class="page-head"><h2>PG owners</h2><div class="btns"><?= import_button('pg', $CSRF) ?><a class="btn" href="?view=pg">+ Add PG</a></div></div>
   <p class="help">PG owners you want as partners. Only you see this list – it never shows on the website.</p>
   <div class="tabs"><?php foreach (PG_STATUSES + ['all' => 'All'] as $k => $v): $n = $k === 'all' ? array_sum($pc) : ($pc[$k] ?? 0); ?><a class="<?= $f === $k ? 'on' : '' ?>" href="?view=pgs&f=<?= $k ?>"><?= h($v) ?> (<?= (int)$n ?>)</a><?php endforeach; ?></div>
   <?php if (!$rows): ?><p class="empty">No PGs here yet. Click “+ Add PG” to add one.</p><?php else: ?>
@@ -571,6 +570,34 @@ function contact_buttons(array $s, string $csrf, string $act = 'wa_shop'): strin
     return $out . '<a class="btn sm ghost" href="tel:' . h(digits($s['phone'])) . '">📞 Call</a>';
 }
 
+/* ---------------- import a list of shops or PGs from CSV ---------------- */
+function import_button(string $kind, string $csrf): string {
+    return '<form method="post" enctype="multipart/form-data" class="inline import"><input type="hidden" name="csrf" value="' . h($csrf) . '">'
+         . '<input type="hidden" name="act" value="import_csv"><input type="hidden" name="kind" value="' . h($kind) . '">'
+         . '<label class="btn ghost">📥 Import list<input type="file" name="file" accept=".csv,text/csv" hidden onchange="this.form.submit()"></label></form>';
+}
+function import_places(PDO $db, string $file, bool $pg): array {
+    $cities = []; foreach (CITY_KEYS as $k => $v) { $cities[strtolower($k)] = $k; $cities[strtolower($v)] = $k; }
+    $cities += ['pondicherry' => 'pondy', 'pondy' => 'pondy', 'bangalore' => 'blr', 'bengaluru' => 'blr', 'madras' => 'chennai'];
+    $fh = fopen($file, 'r'); $head = null; $added = $skipped = $bad = 0;
+    $exists = $db->prepare('SELECT 1 FROM ' . ($pg ? 'pgs' : 'shops') . ' WHERE city=? AND name=?');
+    $ins = $pg ? $db->prepare("INSERT INTO pgs (city,name,area,phone,whatsapp,owner_name,notes,status) VALUES (?,?,?,?,?,?,?,'to_contact')")
+               : $db->prepare("INSERT INTO shops (city,name,area,lat,lng,phone,whatsapp,owner_name,notes,status) VALUES (?,?,?,?,?,?,?,?,?,'pending')");
+    while (($r = fgetcsv($fh, 0, ',', '"', '')) !== false) {
+        if ($head === null) { $r[0] = preg_replace('/^\xEF\xBB\xBF/', '', $r[0] ?? ''); $head = array_map(fn($x) => strtolower(trim($x)), $r); continue; }
+        $x = []; foreach ($head as $i => $k) $x[$k] = trim($r[$i] ?? '');
+        $city = $cities[strtolower($x['city'] ?? '')] ?? null; $name = mb_substr($x['name'] ?? '', 0, 120);
+        if (!$city || mb_strlen($name) < 2) { $bad++; continue; }
+        $exists->execute([$city, $name]); if ($exists->fetch()) { $skipped++; continue; }
+        $c = fn($k, $m) => mb_substr($x[$k] ?? '', 0, $m);
+        $pg ? $ins->execute([$city, $name, $c('area', 120), $c('phone', 20), $c('whatsapp', 20), $c('owner_name', 80), $c('notes', 2000)])
+            : $ins->execute([$city, $name, $c('area', 120), (float)($x['lat'] ?? 0), (float)($x['lng'] ?? 0), $c('phone', 20), $c('whatsapp', 20), $c('owner_name', 80), $c('notes', 2000)]);
+        $added++;
+    }
+    fclose($fh);
+    return [$added, $skipped, $bad];
+}
+
 /* ---------------- layout ---------------- */
 function page_head(string $title): void { ?><!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
@@ -600,6 +627,9 @@ main > .row:first-child{margin-bottom:20px}.row h2{margin:0}
 .muted{color:var(--muted);font-size:13px}.code{font-size:17px}.total{font-size:22px;font-weight:800}
 .st{display:inline-block;font-size:12px;padding:2px 10px;border-radius:999px;font-weight:600;background:#eee;white-space:nowrap}
 .st-new{background:#fde7b0}.st-confirmed,.st-approved{background:#d6f0e0;color:#1d6b45}.st-completed,.st-picked_up{background:#dde7fb;color:#1a56b8}.st-cancelled,.st-hidden,.st-refused{background:#f3d6d2;color:#8a1c12}.st-pending{background:#fde7b0}
+.import{display:inline-flex}.import label{cursor:pointer;margin:0}
+.danger-zone{margin-top:28px;border-color:#f3d6d2}.danger-zone summary{cursor:pointer;font-weight:600;color:#8a1c12}.danger-zone input{max-width:160px}
+.btn.danger-solid{background:#b42318;color:#fff;border-color:#b42318}
 .st-pg-to_contact{background:#fde7b0}.st-pg-interested{background:#dde7fb;color:#1a56b8}.st-pg-partner{background:#d6f0e0;color:#1d6b45}.st-pg-not_interested{background:#eee;color:#555}
 .tag{display:inline-block;font-size:11px;background:#eee;border-radius:6px;padding:1px 6px;color:var(--muted);white-space:nowrap}
 /* buttons & fields: one height everywhere */

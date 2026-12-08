@@ -46,8 +46,7 @@ The commit that is live is written to `app/deployed.json`.
    DEPLOY_BRANCH=main
    ADMIN_EMAIL=<your email>
    ```
-4. Move `public_html/shops-research.json` to `app/data/shops-research.json`.
-5. Check https://golocalwheels.com and the admin panel, then delete from `public_html`: `config.php`, `db.php`, `shops-research.json`, `install.php` / `check.php` (if present). Delete the old `glw_sessions` folder next to `public_html` (you will log in again once).
+4. Check https://golocalwheels.com and the admin panel, then delete from `public_html`: `config.php`, `db.php`, `shops-research.json` (if present), `install.php` / `check.php` (if present). Delete the old `glw_sessions` folder next to `public_html` (you will log in again once).
 
 ## GitHub settings (repo → Settings)
 1. **Environments → New environment → `production`**
@@ -66,8 +65,8 @@ The commit that is live is written to `app/deployed.json`.
 5. Upload `src/public` into `public_html/staging` and `src/app` into `app-staging` once, open `https://staging.golocalwheels.com/setup.php` to create a staging admin.
 6. GitHub: environment `staging` with its `DEPLOY_TOKEN` and `SITE_URL`; variable `STAGING_DEPLOY_ENABLED` = `true`.
 
-## Shop research list (not in Git)
-The admin “Add shop list” button reads `app/data/shops-research.json`. That file holds business phone numbers of shops that have not agreed to be listed yet, so it is **not stored in this public repository**. Keep your private copy.
+## Shop and PG lists (not in Git)
+Use **Import list** on the Shops or PG page to add many places from a CSV file (first row: `city,name,area,phone,notes`; optional `whatsapp`, `owner_name`, and for shops `lat`, `lng`). City can be Puducherry / Pondicherry, Chennai or Bengaluru / Bangalore. These files hold business phone numbers of places that have not agreed to be listed yet, so they are **never stored in this public repository**. Keep your private copies.
 
 ## Releasing to production
 1. Feature branches → PR into `develop` → CI green → merge → check staging.

@@ -3,6 +3,9 @@ All notable changes to GoLocal Wheels. Format: [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 ### Added
+- **Import list** button on the Shops and PG pages: add many places at once from a CSV file (columns: city, name, area, phone, whatsapp, owner_name, notes; shops can also have lat, lng). Places already in the list are skipped. Imported shops go to “To call” and stay off the website.
+- **Delete all shops** (bottom of Shops → All, type DELETE to confirm) to start a fresh shop list. PG owners are not touched.
+- A shop can be saved without a map location; the location is only required before it goes on the website.
 - New **PG** section in the admin panel for PG owners (possible partners): own list with To contact / Interested / Partner / Not interested tabs, WhatsApp and Call buttons, notes and call history. Admin only – never shown on the website.
 - "Coming soon" homepage with a speedometer, a riding bike and ride tips. The full site stays at `/index.html` until launch.
 - No double bookings: a bike can only be booked on days it is free. The booking form checks the dates as you pick them, and the server checks again when you book.
@@ -16,6 +19,9 @@ All notable changes to GoLocal Wheels. Format: [Keep a Changelog](https://keepac
 - Visitors no longer see the hosting "I'm not a robot" check (kept on for the admin login).
 - App icon from the GoLocal Wheels logo: shows in browser tabs, on the Mac Dock and on phone home screens (favicon, Apple touch icon and web app manifest).
 - Admin panel: 💬 WhatsApp and 📞 Call buttons for every shop. WhatsApp opens a ready, professional intro message from John; the panel notes who was messaged. "Message next shop" goes through the list one by one. Landline numbers show Call only.
+
+### Removed
+- The old “Add shop list” button that read a private `shops-research.json` file on the server (replaced by Import list).
 
 ## [1.1.0] – 2026-11-24
 ### Changed
