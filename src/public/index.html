@@ -13,7 +13,7 @@
 <meta name="apple-mobile-web-app-title" content="GoLocal Wheels">
 <!-- map library and font are served from our own server (faster than outside servers) -->
 <link rel="preload" href="/fonts/outfit-latin-variable.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="preconnect" href="https://tile.openstreetmap.org">
+<link rel="preconnect" href="https://tiles.openfreemap.org" crossorigin>
 <link rel="stylesheet" href="/assets/leaflet-1.9.4/leaflet.css">
 <style>@font-face{font-family:"Outfit";font-style:normal;font-weight:100 900;font-display:swap;src:url(/fonts/outfit-latin-variable.woff2) format("woff2")}</style>
 <style>
@@ -46,7 +46,7 @@
   .price{display:flex;align-items:center;gap:8px;font-size:14px;color:var(--muted);background:#fff;border:1px solid var(--line);padding:6px 12px;border-radius:12px}
   main{max-width:1400px;margin:16px auto 40px;padding:0 24px;display:grid;grid-template-columns:1.25fr 1fr;gap:20px}
   @media (max-width:900px){main{grid-template-columns:1fr}}
-  .mapwrap{position:sticky;top:12px;height:660px;border:1px solid var(--line);border-radius:20px;overflow:hidden;background:#eee}
+  .mapwrap{position:sticky;top:12px;height:660px;border:1px solid var(--line);border-radius:20px;overflow:hidden;background:#f8f4f0}
   @media (max-width:900px){.mapwrap{position:relative;height:440px}}
   #map{width:100%;height:100%}
   .mapbar{position:absolute;top:10px;left:56px;z-index:500;display:flex;gap:6px;flex-wrap:wrap;max-width:calc(100% - 70px)}
@@ -195,7 +195,22 @@ $('#yr').textContent=new Date().getFullYear();
 
 /* ---------------- MAP ---------------- */
 const map=L.map('map',{zoomControl:true}).setView(CITIES.pondy.center,CITIES.pondy.zoom);
-L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
+/* Clean Google-style map (OpenFreeMap "Liberty", free, no key). Falls back to the plain OpenStreetMap map if it can't load. */
+const OSM_ATTR='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors';
+let baseMapReady=false;
+function rasterMap(){ if(baseMapReady) return; baseMapReady=true; L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:OSM_ATTR}).addTo(map); }
+function loadScript(src){ return new Promise((ok,no)=>{ const s=document.createElement('script'); s.src=src; s.onload=ok; s.onerror=no; document.head.appendChild(s); }); }
+(function(){
+  let gl=false; try{ const c=document.createElement('canvas'); gl=!!(c.getContext('webgl2')||c.getContext('webgl')); }catch(e){}
+  if(!gl){ rasterMap(); return; }
+  const css=document.createElement('link'); css.rel='stylesheet'; css.href='/assets/maplibre-gl-5.24.1/maplibre-gl.css'; document.head.appendChild(css);
+  const slow=setTimeout(rasterMap,8000);
+  loadScript('/assets/maplibre-gl-5.24.1/maplibre-gl.js')
+    .then(()=>loadScript('/assets/maplibre-gl-leaflet-0.1.4/leaflet-maplibre-gl.js'))
+    .then(()=>{ if(baseMapReady) return; clearTimeout(slow); baseMapReady=true;
+      L.maplibreGL({style:'https://tiles.openfreemap.org/styles/liberty',attribution:'<a href="https://openfreemap.org" target="_blank" rel="noopener">OpenFreeMap</a> '+OSM_ATTR}).addTo(map); })
+    .catch(()=>{ clearTimeout(slow); rasterMap(); });
+})();
 const shopLayer=L.layerGroup().addTo(map), routeLayer=L.layerGroup().addTo(map), fuelLayer=L.layerGroup(), meLayer=L.layerGroup().addTo(map);
 const markers={};
 

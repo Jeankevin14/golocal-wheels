@@ -49,6 +49,7 @@ check "App icon loads"                  "[ '$icon_code' = 200 ]"
 soon_page=$(curl -fsS "$BASE_URL/coming-soon.html")
 check "Coming soon page loads"          "grep -q 'Launching soon' <<< \"\$soon_page\""
 
+check "Google-style map library loads"  "curl -fsS -o /dev/null '$BASE_URL/assets/maplibre-gl-5.24.1/maplibre-gl.js' && curl -fsS -o /dev/null '$BASE_URL/assets/maplibre-gl-leaflet-0.1.4/leaflet-maplibre-gl.js'"
 check "Website shows official number"   "curl -fsS '$BASE_URL/index.html' | grep -q '919944024999'"
 
 # PG owners: admin can add one; it stays off the website (needs the CI admin user ci-admin)
