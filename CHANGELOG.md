@@ -2,6 +2,9 @@
 All notable changes to GoLocal Wheels. Format: [Keep a Changelog](https://keepachangelog.com), versions: [SemVer](https://semver.org).
 
 ## [Unreleased]
+### Changed
+- Bike type buttons (Scooter, Geared, Royal Enfield, Electric, Cycle) now pick one type at a time: choosing another type turns the previous one off; tapping the chosen type again shows all types.
+
 ### Added
 - Clean Google-style map on the website (OpenFreeMap “Liberty” style drawn with MapLibre GL, free, no API key). Libraries are served from our own server (`assets/maplibre-gl-5.24.1`, `assets/maplibre-gl-leaflet-0.1.4`). If the new map cannot load (old phone, no WebGL), the plain OpenStreetMap map is shown instead.
 - Official GoLocal Wheels number **+91 99440 24999**: Call and WhatsApp buttons on the website (contact box above the footer, and in the footer), a “Call / WhatsApp” line in the partner WhatsApp message, and a help line in booking messages to shops and customers. Set in one place: `GLW_PHONE` in `src/app/lib/messages.php`.

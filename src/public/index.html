@@ -399,7 +399,7 @@ function openRegister(){const ctr=map.getCenter();
 
 /* ---------------- INIT ---------------- */
 function renderChips(){$('#types').innerHTML=TYPES.map(t=>`<button class="chip ${st.types.has(t.k)?'on':''}" data-t="${t.k}">${t.e} ${t.k}</button>`).join('');
-  $('#types').querySelectorAll('.chip').forEach(b=>b.onclick=()=>{const t=b.dataset.t;st.types.has(t)?st.types.delete(t):st.types.add(t);renderChips();render();});}
+  $('#types').querySelectorAll('.chip').forEach(b=>b.onclick=()=>{const t=b.dataset.t,was=st.types.has(t);st.types.clear();if(!was)st.types.add(t);renderChips();render();});}
 function onCity(move=true){const c=CITIES[st.city];st.sel=null;
   $('#heroTitle').textContent=`Rent a bike in ${c.name}`;$('#heroSub').textContent=`Compare local rental shops, prices and bikes in ${c.name}${c.state!==c.name?', '+c.state:''}, on one live map.`;
   renderTips();render();
