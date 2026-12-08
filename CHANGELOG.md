@@ -3,6 +3,7 @@ All notable changes to GoLocal Wheels. Format: [Keep a Changelog](https://keepac
 
 ## [Unreleased]
 ### Added
+- New **PG** section in the admin panel for PG owners (possible partners): own list with To contact / Interested / Partner / Not interested tabs, WhatsApp and Call buttons, notes and call history. Admin only – never shown on the website.
 - "Coming soon" homepage with a speedometer, a riding bike and ride tips. The full site stays at `/index.html` until launch.
 - No double bookings: a bike can only be booked on days it is free. The booking form checks the dates as you pick them, and the server checks again when you book.
 - Bikes can be switched off (not bookable) without deleting them.

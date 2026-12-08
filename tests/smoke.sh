@@ -49,5 +49,16 @@ check "App icon loads"                  "[ '$icon_code' = 200 ]"
 soon_page=$(curl -fsS "$BASE_URL/coming-soon.html")
 check "Coming soon page loads"          "grep -q 'Launching soon' <<< \"\$soon_page\""
 
+# PG owners: admin can add one; it stays off the website (needs the CI admin user ci-admin)
+jar=$(mktemp)
+csrf=$(curl -fsS -c "$jar" -b "$jar" "$BASE_URL/admin.php" | sed -n 's/.*name="csrf" value="\([a-f0-9]*\)".*/\1/p' | head -1)
+curl -fsS -c "$jar" -b "$jar" -o /dev/null -d "csrf=$csrf&username=ci-admin&password=ci-password-123" "$BASE_URL/admin.php"
+csrf=$(curl -fsS -c "$jar" -b "$jar" "$BASE_URL/admin.php?view=pg" | sed -n 's/.*name="csrf" value="\([a-f0-9]*\)".*/\1/p' | head -1)
+curl -fsS -c "$jar" -b "$jar" -o /dev/null -d "csrf=$csrf&act=pg_save&id=0&name=Smoke+Test+PG&city=pondy&area=White+Town&phone=9876500000&status=to_contact" "$BASE_URL/admin.php"
+pg_page=$(curl -fsS -b "$jar" "$BASE_URL/admin.php?view=pgs")
+check "Admin can add a PG owner"        "grep -q 'Smoke Test PG' <<< \"\$pg_page\""
+check "PG owners never show on website" "! curl -fsS '$BASE_URL/api.php?action=shops' | grep -q 'Smoke Test PG'"
+rm -f "$jar"
+
 echo "Passed: $pass   Failed: $fail"
 [ "$fail" -eq 0 ]

@@ -10,6 +10,8 @@ MariaDB 10.4 (same version locally, in CI and on the hosting).
 | `bookings` | Booking requests | code, shop_id, bike_id, customer_name, customer_phone, pickup_date, days, total, status (`new` waiting for shop → `confirmed` accepted → `picked_up` → `completed` returned; or `refused` / `cancelled`) |
 | `shop_users` | Shop owner logins | shop_id, username, pass_hash, role (`owner`), must_change_pw, last_login |
 | `shop_comments` | Call notes per shop | shop_id, note, approved, created_at |
+| `pgs` | PG owners we contact as partners (admin only, never on the website) | city, name, area, phone, whatsapp, owner_name, status, notes |
+| `pg_comments` | Call notes per PG | pg_id, note, created_at |
 | `admins` | Admin logins | username, pass_hash |
 
 **No double booking:** bookings that are waiting, accepted or picked up hold a bike. On every day of a new booking, those must stay below the bike's `qty` (see `src/app/lib/booking.php`).

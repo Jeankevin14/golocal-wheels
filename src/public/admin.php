@@ -27,6 +27,7 @@ $db = db();
 if (empty($_SESSION['csrf'])) $_SESSION['csrf'] = bin2hex(random_bytes(16));
 $CSRF = $_SESSION['csrf'];
 function check_csrf(): void { if (!hash_equals($_SESSION['csrf'] ?? '', $_POST['csrf'] ?? '')) { $_SESSION['flash'] = '!Your session expired. Please try again.'; header('Location: admin.php'); exit; } }
+const PG_STATUSES = ['to_contact' => 'To contact', 'interested' => 'Interested', 'partner' => 'Partner ✓', 'not_interested' => 'Not interested'];
 function go(string $q = '', string $flash = ''): void { if ($flash) $_SESSION['flash'] = $flash; header('Location: admin.php' . ($q ? '?' . $q : '')); exit; }
 
 /* ---------------- login / logout ---------------- */
@@ -199,6 +200,42 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $db->commit();
         go('view=shop&id=' . $id . '#calls', 'Shop saved.' . $notice);
     }
+    /* ---- PG owners (admin only, never on the website) ---- */
+    if ($act === 'pg_save') {
+        $f = fn($k, $m) => mb_substr(trim($_POST[$k] ?? ''), 0, $m);
+        $city = $_POST['city'] ?? '';
+        $status = isset(PG_STATUSES[$_POST['status'] ?? '']) ? $_POST['status'] : 'to_contact';
+        $err = !isset(CITY_KEYS[$city]) ? 'Choose a city.' : (mb_strlen($f('name', 120)) < 2 ? 'Enter the PG name.' : '');
+        if ($err) { $_SESSION['form'] = $_POST; go('view=pg&id=' . $id, '!' . $err); }
+        $vals = [$city, $f('name', 120), $f('area', 120), $f('phone', 20), $f('whatsapp', 20), $f('owner_name', 80), $status, $f('notes', 2000)];
+        if ($id) {
+            $db->prepare('UPDATE pgs SET city=?,name=?,area=?,phone=?,whatsapp=?,owner_name=?,status=?,notes=? WHERE id=?')->execute([...$vals, $id]);
+        } else {
+            $db->prepare('INSERT INTO pgs (city,name,area,phone,whatsapp,owner_name,status,notes) VALUES (?,?,?,?,?,?,?,?)')->execute($vals);
+            $id = (int)$db->lastInsertId();
+        }
+        go('view=pg&id=' . $id . '#calls', 'PG saved.');
+    }
+    if ($act === 'pg_comment') {
+        $note = mb_substr(trim($_POST['note'] ?? ''), 0, 2000);
+        if (mb_strlen($note) < 3) go('view=pg&id=' . $id . '#calls', '!Please write a note about what the owner said.');
+        $db->prepare('INSERT INTO pg_comments (pg_id, note) VALUES (?,?)')->execute([$id, $note]);
+        if (isset(PG_STATUSES[$_POST['status'] ?? ''])) $db->prepare('UPDATE pgs SET status=? WHERE id=?')->execute([$_POST['status'], $id]);
+        go('view=pg&id=' . $id . '#calls', 'Note saved.');
+    }
+    if ($act === 'wa_pg') {
+        $q = $db->prepare('SELECT phone, whatsapp FROM pgs WHERE id=?'); $q->execute([$id]); $p = $q->fetch();
+        $num = $p ? wa_number($p['whatsapp'] ?: $p['phone']) : '';
+        if ($num === '') go('view=pg&id=' . $id . '#calls', '!This number looks like a landline, which has no WhatsApp. Please call instead.');
+        $db->prepare('INSERT INTO pg_comments (pg_id, note) VALUES (?,?)')->execute([$id, WA_INTRO_NOTE]);
+        $_SESSION['flash'] = '📋 Message copied. In the WhatsApp chat, paste it (Cmd + V) and press Send.';
+        header('Location: https://api.whatsapp.com/send?phone=' . $num);
+        exit;
+    }
+    if ($act === 'pg_delete') {
+        $db->prepare('DELETE FROM pgs WHERE id=?')->execute([$id]);
+        go('view=pgs', 'PG deleted (with its notes).');
+    }
     if ($act === 'password') {
         $q = $db->prepare('SELECT pass_hash FROM admins WHERE id=?'); $q->execute([$_SESSION['admin_id']]);
         if (!password_verify($_POST['old'] ?? '', $q->fetchColumn())) go('view=account', '!Current password is wrong.');
@@ -211,7 +248,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 /* ---------------- pages ---------------- */
 $flash = $_SESSION['flash'] ?? ''; unset($_SESSION['flash']);
-$counts = $db->query("SELECT (SELECT COUNT(*) FROM bookings WHERE status='new') nb, (SELECT COUNT(*) FROM shops WHERE status='pending') ps")->fetch();
+$counts = $db->query("SELECT (SELECT COUNT(*) FROM bookings WHERE status='new') nb, (SELECT COUNT(*) FROM shops WHERE status='pending') ps, (SELECT COUNT(*) FROM pgs WHERE status='to_contact') pg")->fetch();
 page_head('Admin');
 ?>
 <header><div class="logo"><img src="logo-icon.png" alt=""> <span class="go">GoLocal</span><span class="wh">Wheels</span> <small>Admin</small></div>
@@ -219,6 +256,7 @@ page_head('Admin');
   <a class="<?= $view === 'dashboard' ? 'on' : '' ?>" href="?view=dashboard">Dashboard</a>
   <a class="<?= $view === 'bookings' ? 'on' : '' ?>" href="?view=bookings">Bookings<?= $counts['nb'] ? ' <b class="badge">' . (int)$counts['nb'] . '</b>' : '' ?></a>
   <a class="<?= in_array($view, ['shops', 'shop']) ? 'on' : '' ?>" href="?view=shops">Shops<?= $counts['ps'] ? ' <b class="badge">' . (int)$counts['ps'] . '</b>' : '' ?></a>
+  <a class="<?= in_array($view, ['pgs', 'pg']) ? 'on' : '' ?>" href="?view=pgs">PG<?= $counts['pg'] ? ' <b class="badge">' . (int)$counts['pg'] . '</b>' : '' ?></a>
   <a class="<?= $view === 'account' ? 'on' : '' ?>" href="?view=account">Account</a>
   <a href="index.html" target="_blank">View site ↗</a>
   <a href="?do=logout">Log out</a>
@@ -235,7 +273,9 @@ page_head('Admin');
         (SELECT COALESCE(SUM(total),0) FROM bookings WHERE status NOT IN ('cancelled','refused') AND created_at >= DATE_FORMAT(CURDATE(),'%Y-%m-01')) month_value,
         (SELECT COUNT(*) FROM shops WHERE status='pending') to_call,
         (SELECT COUNT(*) FROM shops WHERE status='approved') live,
-        (SELECT COUNT(DISTINCT shop_id) FROM shop_comments WHERE note=" . $db->quote(WA_INTRO_NOTE) . ") messaged")->fetch();
+        (SELECT COUNT(DISTINCT shop_id) FROM shop_comments WHERE note=" . $db->quote(WA_INTRO_NOTE) . ") messaged,
+        (SELECT COUNT(*) FROM pgs WHERE status='to_contact') pg_to_contact,
+        (SELECT COUNT(*) FROM pgs WHERE status IN ('interested','partner')) pg_interested")->fetch();
     $upcoming = $db->query("SELECT b.code, b.customer_name, b.bike_model, b.pickup_date, b.days, b.status, s.name shop_name FROM bookings b JOIN shops s ON s.id=b.shop_id
                             WHERE b.status IN ('new','confirmed') AND b.pickup_date >= CURDATE() ORDER BY b.pickup_date, b.id LIMIT 6")->fetchAll();
     $notes = $db->query("SELECT c.note, c.created_at, c.approved, s.id, s.name FROM shop_comments c JOIN shops s ON s.id=c.shop_id ORDER BY c.id DESC LIMIT 6")->fetchAll();
@@ -249,6 +289,7 @@ page_head('Admin');
     <a class="stat" href="?view=bookings"><span class="n">₹<?= number_format((float)$st['month_value']) ?></span><span class="l">Bookings this month</span><span class="s">not counting cancelled</span></a>
     <a class="stat" href="?view=shops&f=pending"><span class="n"><?= (int)$st['to_call'] ?></span><span class="l">Shops to contact</span><span class="s"><?= (int)$st['messaged'] ?> messaged on WhatsApp</span></a>
     <a class="stat good-stat" href="?view=shops&f=approved"><span class="n"><?= (int)$st['live'] ?></span><span class="l">Shops on the website</span></a>
+    <a class="stat" href="?view=pgs"><span class="n"><?= (int)$st['pg_to_contact'] ?></span><span class="l">PGs to contact</span><span class="s"><?= (int)$st['pg_interested'] ?> interested or partner</span></a>
   </div>
 
   <div class="dash-cols">
@@ -439,6 +480,74 @@ page_head('Admin');
   function rm(b){const rows=document.querySelectorAll('.br');if(rows.length>1)b.parentNode.remove();else b.parentNode.querySelectorAll('input:not([type=hidden])').forEach(i=>i.value='');}
   </script>
 
+<?php elseif ($view === 'pgs'):
+    $f = $_GET['f'] ?? 'to_contact';
+    if ($f !== 'all' && !isset(PG_STATUSES[$f])) $f = 'to_contact';
+    $pc = $db->query('SELECT status, COUNT(*) n FROM pgs GROUP BY status')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $rows = $db->query("SELECT p.*, (SELECT note FROM pg_comments WHERE pg_id=p.id ORDER BY id DESC LIMIT 1) last_note,
+                               (SELECT created_at FROM pg_comments WHERE pg_id=p.id ORDER BY id DESC LIMIT 1) last_at,
+                               (SELECT COUNT(*) FROM pg_comments WHERE pg_id=p.id) ncomments
+                        FROM pgs p" . ($f === 'all' ? '' : ' WHERE p.status=' . $db->quote($f)) . " ORDER BY p.city DESC, p.name")->fetchAll(); ?>
+  <div class="page-head"><h2>PG owners</h2><a class="btn" href="?view=pg">+ Add PG</a></div>
+  <p class="help">PG owners you want as partners. Only you see this list – it never shows on the website.</p>
+  <div class="tabs"><?php foreach (PG_STATUSES + ['all' => 'All'] as $k => $v): $n = $k === 'all' ? array_sum($pc) : ($pc[$k] ?? 0); ?><a class="<?= $f === $k ? 'on' : '' ?>" href="?view=pgs&f=<?= $k ?>"><?= h($v) ?> (<?= (int)$n ?>)</a><?php endforeach; ?></div>
+  <?php if (!$rows): ?><p class="empty">No PGs here yet. Click “+ Add PG” to add one.</p><?php else: ?>
+  <table class="shops"><thead><tr><th>PG</th><th>City</th><th>Last note</th><?php if ($f === 'all'): ?><th>Status</th><?php endif; ?><th>Contact</th><th class="r">Manage</th></tr></thead><tbody>
+  <?php foreach ($rows as $p): ?>
+    <tr><td class="shop"><b><?= h($p['name']) ?></b><?= $p['owner_name'] ? ' <span class="muted">· ' . h($p['owner_name']) . '</span>' : '' ?><br><span class="muted"><?= h($p['area']) ?></span><br>
+      <?php if ($p['phone']): ?><?= h($p['phone']) ?><?= wa_number($p['whatsapp'] ?: $p['phone']) === '' ? ' <span class="tag">landline – call</span>' : '' ?><?php else: ?><span class="muted">No phone yet</span><?php endif; ?></td>
+    <td data-label="City"><?= h(CITY_KEYS[$p['city']] ?? $p['city']) ?></td>
+    <td class="note" data-label="Last note"><?php if ($p['last_note']): ?><?= h(mb_strimwidth($p['last_note'], 0, 90, '…')) ?><br><span class="muted"><?= h(date('d M, g:i A', strtotime($p['last_at']))) ?> · <?= (int)$p['ncomments'] ?> note(s)</span><?php else: ?><span class="muted">Not contacted yet</span><?php endif; ?></td>
+    <?php if ($f === 'all'): ?><td data-label="Status"><span class="st st-pg-<?= h($p['status']) ?>"><?= h(PG_STATUSES[$p['status']]) ?></span></td><?php endif; ?>
+    <td class="contact"><div class="btns"><?= contact_buttons($p, $CSRF, 'wa_pg') ?: '<span class="muted">Add a phone number</span>' ?></div></td>
+    <td class="manage"><div class="btns">
+      <a class="btn sm ghost" href="?view=pg&id=<?= (int)$p['id'] ?>#calls">📝 Notes</a>
+      <a class="btn sm ghost" href="?view=pg&id=<?= (int)$p['id'] ?>">Edit</a>
+      <form method="post" class="inline" onsubmit="return confirm('Delete this PG and all its notes?')"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="pg_delete"><input type="hidden" name="id" value="<?= (int)$p['id'] ?>"><button class="btn sm ghost danger">Delete</button></form></div></td></tr>
+  <?php endforeach; ?></tbody></table>
+  <?php endif; ?>
+
+<?php elseif ($view === 'pg'):
+    $id = (int)($_GET['id'] ?? 0);
+    $p = ['city' => 'pondy', 'name' => '', 'area' => '', 'phone' => '', 'whatsapp' => '', 'owner_name' => '', 'status' => 'to_contact', 'notes' => ''];
+    $comments = [];
+    if ($id) {
+        $q = $db->prepare('SELECT * FROM pgs WHERE id=?'); $q->execute([$id]); $p = $q->fetch() ?: $p;
+        $q = $db->prepare('SELECT * FROM pg_comments WHERE pg_id=? ORDER BY id DESC'); $q->execute([$id]); $comments = $q->fetchAll();
+    }
+    if (!empty($_SESSION['form'])) { $F = $_SESSION['form']; unset($_SESSION['form']);
+        foreach (['city', 'name', 'area', 'phone', 'whatsapp', 'owner_name', 'status', 'notes'] as $k) $p[$k] = $F[$k] ?? $p[$k]; } ?>
+  <div class="row"><h2><?= $id ? h($p['name']) : 'Add PG' ?></h2><a class="btn sm ghost" href="?view=pgs">← All PGs</a></div>
+  <?php if ($id): ?>
+  <div class="card" id="calls">
+    <div class="row"><h3 style="margin:0">💬 Contact &amp; notes</h3><span class="st st-pg-<?= h($p['status']) ?>"><?= h(PG_STATUSES[$p['status']] ?? '') ?></span></div>
+    <?php if ($p['phone']): ?><div class="actions" style="margin:8px 0 4px"><?= contact_buttons($p + ['id' => $id], $CSRF, 'wa_pg') ?> <button type="button" class="btn sm ghost" onclick="waCopy(this)">📋 Copy message</button></div><?php endif; ?>
+    <p class="muted" style="margin:6px 0 10px"><?= $p['phone'] ? 'Phone: <b>' . h($p['phone']) . '</b> · After they reply, write what they said below.' : 'No phone number yet – add it below.' ?></p>
+    <form method="post" class="form"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="pg_comment"><input type="hidden" name="id" value="<?= $id ?>">
+      <textarea name="note" rows="3" required placeholder="What did they say? e.g. “Spoke to owner Ravi – 40 students, interested in the rental partnership, call back Monday.”"></textarea>
+      <div class="g2"><div><label>Status after this call</label><select name="status"><?php foreach (PG_STATUSES as $k => $v): ?><option value="<?= $k ?>" <?= $p['status'] === $k ? 'selected' : '' ?>><?= h($v) ?></option><?php endforeach; ?></select></div></div>
+      <div class="actions"><button class="btn dark">Save note</button></div>
+    </form>
+    <?php if ($comments): ?><div class="history"><?php foreach ($comments as $c): ?>
+      <div class="cm"><div class="muted"><?= h(date('d M Y, g:i A', strtotime($c['created_at']))) ?></div><?= nl2br(h($c['note'])) ?></div>
+    <?php endforeach; ?></div><?php endif; ?>
+  </div>
+  <?php endif; ?>
+  <form method="post" class="card form"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="pg_save"><input type="hidden" name="id" value="<?= $id ?>">
+    <h3 style="margin-top:0">PG details</h3>
+    <div class="g2">
+      <div><label>PG name</label><input name="name" required value="<?= h($p['name']) ?>"></div>
+      <div><label>City</label><select name="city"><?php foreach (CITY_KEYS as $k => $v): ?><option value="<?= $k ?>" <?= $p['city'] === $k ? 'selected' : '' ?>><?= $v ?></option><?php endforeach; ?></select></div>
+      <div><label>Area / street</label><input name="area" value="<?= h($p['area']) ?>"></div>
+      <div><label>Owner name</label><input name="owner_name" value="<?= h($p['owner_name']) ?>"></div>
+      <div><label>Phone</label><input name="phone" value="<?= h($p['phone']) ?>"></div>
+      <div><label>WhatsApp (if different)</label><input name="whatsapp" value="<?= h($p['whatsapp']) ?>"></div>
+      <div><label>Status</label><select name="status"><?php foreach (PG_STATUSES as $k => $v): ?><option value="<?= $k ?>" <?= $p['status'] === $k ? 'selected' : '' ?>><?= h($v) ?></option><?php endforeach; ?></select></div>
+    </div>
+    <label>Notes (address, number of rooms – only you see these)</label><textarea name="notes" rows="4"><?= h($p['notes'] ?? '') ?></textarea>
+    <div class="actions"><button class="btn">Save PG</button> <a class="btn ghost" href="?view=pgs">Cancel</a></div>
+  </form>
+
 <?php elseif ($view === 'account'): ?>
   <h2>Change password</h2>
   <form method="post" class="card form narrow"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="password">
@@ -451,12 +560,12 @@ page_head('Admin');
 <?php page_foot();
 
 /* ---------------- contact buttons for a shop: WhatsApp (mobiles only) + Call ---------------- */
-function contact_buttons(array $s, string $csrf): string {
+function contact_buttons(array $s, string $csrf, string $act = 'wa_shop'): string {
     if (empty($s['phone'])) return '';
     $out = '';
     if (wa_number($s['whatsapp'] ?: $s['phone']) !== '') {
         $out .= '<form method="post" action="admin.php" class="inline" target="_blank" onsubmit="waCopy()">'
-              . '<input type="hidden" name="csrf" value="' . h($csrf) . '"><input type="hidden" name="act" value="wa_shop">'
+              . '<input type="hidden" name="csrf" value="' . h($csrf) . '"><input type="hidden" name="act" value="' . h($act) . '">'
               . '<input type="hidden" name="id" value="' . (int)$s['id'] . '"><button class="btn sm">💬 WhatsApp</button></form> ';
     }
     return $out . '<a class="btn sm ghost" href="tel:' . h(digits($s['phone'])) . '">📞 Call</a>';
@@ -491,6 +600,7 @@ main > .row:first-child{margin-bottom:20px}.row h2{margin:0}
 .muted{color:var(--muted);font-size:13px}.code{font-size:17px}.total{font-size:22px;font-weight:800}
 .st{display:inline-block;font-size:12px;padding:2px 10px;border-radius:999px;font-weight:600;background:#eee;white-space:nowrap}
 .st-new{background:#fde7b0}.st-confirmed,.st-approved{background:#d6f0e0;color:#1d6b45}.st-completed,.st-picked_up{background:#dde7fb;color:#1a56b8}.st-cancelled,.st-hidden,.st-refused{background:#f3d6d2;color:#8a1c12}.st-pending{background:#fde7b0}
+.st-pg-to_contact{background:#fde7b0}.st-pg-interested{background:#dde7fb;color:#1a56b8}.st-pg-partner{background:#d6f0e0;color:#1d6b45}.st-pg-not_interested{background:#eee;color:#555}
 .tag{display:inline-block;font-size:11px;background:#eee;border-radius:6px;padding:1px 6px;color:var(--muted);white-space:nowrap}
 /* buttons & fields: one height everywhere */
 .actions,.btns{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.actions{margin-top:12px}
