@@ -107,18 +107,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         }
         go('view=shop&id=' . $id . '#calls', 'Comment saved.');
     }
-    if ($act === 'import_csv') {   // add many shops or PGs from a CSV file (Excel / Google Sheets → Save as CSV)
-        $pg = ($_POST['kind'] ?? '') === 'pg';
-        $back = $pg ? 'view=pgs' : 'view=shops&f=pending';
-        $tmp = $_FILES['file']['tmp_name'] ?? '';
-        if (!$tmp || !is_uploaded_file($tmp)) go($back, '!Please choose a CSV file.');
-        [$added, $skipped, $bad] = import_places($db, $tmp, $pg);
-        go($back, "$added added." . ($skipped ? " $skipped already in the list (skipped)." : '') . ($bad ? " $bad rows had no name or an unknown city (skipped)." : '') . ($pg ? '' : ' None of them are on the website yet.'));
-    }
     if ($act === 'shops_delete_all') {
         if (trim($_POST['confirm'] ?? '') !== 'DELETE') go('view=shops&f=all', '!Nothing deleted. Type DELETE in capital letters to confirm.');
         $n = $db->exec('DELETE FROM shops');   // bikes, notes and bookings of these shops go with them
-        go('view=shops&f=all', "$n shops deleted. Use “Import list” to add the new shops.");
+        go('view=shops&f=all', "$n shops deleted.");
     }
     if ($act === 'wa_shop') {
         if (!$id) {   // "Message next shop": first shop to call with a mobile number that has not been messaged yet
@@ -358,7 +350,7 @@ page_head('Admin');
     $rows = $db->query($sql)->fetchAll();
     $nSample = (int)$db->query('SELECT COUNT(*) FROM shops WHERE is_sample=1')->fetchColumn();
     ?>
-  <div class="page-head"><h2>Shops</h2><div class="btns"><?= import_button('shop', $CSRF) ?><a class="btn" href="?view=shop">+ Add shop</a></div></div>
+  <div class="page-head"><h2>Shops</h2><div class="btns"><a class="btn" href="?view=shop">+ Add shop</a></div></div>
   <?php if ($nSample): ?>
   <div class="flash warn"><?= $nSample ?> sample shops are on the site.
     <form method="post" class="inline" onsubmit="return confirm('Delete all <?= $nSample ?> sample shops? This cannot be undone.')"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="delete_samples"><button class="btn sm dark">Delete sample shops</button></form></div>
@@ -487,7 +479,7 @@ page_head('Admin');
                                (SELECT created_at FROM pg_comments WHERE pg_id=p.id ORDER BY id DESC LIMIT 1) last_at,
                                (SELECT COUNT(*) FROM pg_comments WHERE pg_id=p.id) ncomments
                         FROM pgs p" . ($f === 'all' ? '' : ' WHERE p.status=' . $db->quote($f)) . " ORDER BY p.city DESC, p.name")->fetchAll(); ?>
-  <div class="page-head"><h2>PG owners</h2><div class="btns"><?= import_button('pg', $CSRF) ?><a class="btn" href="?view=pg">+ Add PG</a></div></div>
+  <div class="page-head"><h2>PG owners</h2><div class="btns"><a class="btn" href="?view=pg">+ Add PG</a></div></div>
   <p class="help">PG owners you want as partners. Only you see this list – it never shows on the website.</p>
   <div class="tabs"><?php foreach (PG_STATUSES + ['all' => 'All'] as $k => $v): $n = $k === 'all' ? array_sum($pc) : ($pc[$k] ?? 0); ?><a class="<?= $f === $k ? 'on' : '' ?>" href="?view=pgs&f=<?= $k ?>"><?= h($v) ?> (<?= (int)$n ?>)</a><?php endforeach; ?></div>
   <?php if (!$rows): ?><p class="empty">No PGs here yet. Click “+ Add PG” to add one.</p><?php else: ?>
@@ -570,34 +562,6 @@ function contact_buttons(array $s, string $csrf, string $act = 'wa_shop'): strin
     return $out . '<a class="btn sm ghost" href="tel:' . h(digits($s['phone'])) . '">📞 Call</a>';
 }
 
-/* ---------------- import a list of shops or PGs from CSV ---------------- */
-function import_button(string $kind, string $csrf): string {
-    return '<form method="post" enctype="multipart/form-data" class="inline import"><input type="hidden" name="csrf" value="' . h($csrf) . '">'
-         . '<input type="hidden" name="act" value="import_csv"><input type="hidden" name="kind" value="' . h($kind) . '">'
-         . '<label class="btn ghost">📥 Import list<input type="file" name="file" accept=".csv,text/csv" hidden onchange="this.form.submit()"></label></form>';
-}
-function import_places(PDO $db, string $file, bool $pg): array {
-    $cities = []; foreach (CITY_KEYS as $k => $v) { $cities[strtolower($k)] = $k; $cities[strtolower($v)] = $k; }
-    $cities += ['pondicherry' => 'pondy', 'pondy' => 'pondy', 'bangalore' => 'blr', 'bengaluru' => 'blr', 'madras' => 'chennai'];
-    $fh = fopen($file, 'r'); $head = null; $added = $skipped = $bad = 0;
-    $exists = $db->prepare('SELECT 1 FROM ' . ($pg ? 'pgs' : 'shops') . ' WHERE city=? AND name=?');
-    $ins = $pg ? $db->prepare("INSERT INTO pgs (city,name,area,phone,whatsapp,owner_name,notes,status) VALUES (?,?,?,?,?,?,?,'to_contact')")
-               : $db->prepare("INSERT INTO shops (city,name,area,lat,lng,phone,whatsapp,owner_name,notes,status) VALUES (?,?,?,?,?,?,?,?,?,'pending')");
-    while (($r = fgetcsv($fh, 0, ',', '"', '')) !== false) {
-        if ($head === null) { $r[0] = preg_replace('/^\xEF\xBB\xBF/', '', $r[0] ?? ''); $head = array_map(fn($x) => strtolower(trim($x)), $r); continue; }
-        $x = []; foreach ($head as $i => $k) $x[$k] = trim($r[$i] ?? '');
-        $city = $cities[strtolower($x['city'] ?? '')] ?? null; $name = mb_substr($x['name'] ?? '', 0, 120);
-        if (!$city || mb_strlen($name) < 2) { $bad++; continue; }
-        $exists->execute([$city, $name]); if ($exists->fetch()) { $skipped++; continue; }
-        $c = fn($k, $m) => mb_substr($x[$k] ?? '', 0, $m);
-        $pg ? $ins->execute([$city, $name, $c('area', 120), $c('phone', 20), $c('whatsapp', 20), $c('owner_name', 80), $c('notes', 2000)])
-            : $ins->execute([$city, $name, $c('area', 120), (float)($x['lat'] ?? 0), (float)($x['lng'] ?? 0), $c('phone', 20), $c('whatsapp', 20), $c('owner_name', 80), $c('notes', 2000)]);
-        $added++;
-    }
-    fclose($fh);
-    return [$added, $skipped, $bad];
-}
-
 /* ---------------- layout ---------------- */
 function page_head(string $title): void { ?><!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
@@ -627,7 +591,6 @@ main > .row:first-child{margin-bottom:20px}.row h2{margin:0}
 .muted{color:var(--muted);font-size:13px}.code{font-size:17px}.total{font-size:22px;font-weight:800}
 .st{display:inline-block;font-size:12px;padding:2px 10px;border-radius:999px;font-weight:600;background:#eee;white-space:nowrap}
 .st-new{background:#fde7b0}.st-confirmed,.st-approved{background:#d6f0e0;color:#1d6b45}.st-completed,.st-picked_up{background:#dde7fb;color:#1a56b8}.st-cancelled,.st-hidden,.st-refused{background:#f3d6d2;color:#8a1c12}.st-pending{background:#fde7b0}
-.import{display:inline-flex}.import label{cursor:pointer;margin:0}
 .danger-zone{margin-top:28px;border-color:#f3d6d2}.danger-zone summary{cursor:pointer;font-weight:600;color:#8a1c12}.danger-zone input{max-width:160px}
 .btn.danger-solid{background:#b42318;color:#fff;border-color:#b42318}
 .st-pg-to_contact{background:#fde7b0}.st-pg-interested{background:#dde7fb;color:#1a56b8}.st-pg-partner{background:#d6f0e0;color:#1d6b45}.st-pg-not_interested{background:#eee;color:#555}

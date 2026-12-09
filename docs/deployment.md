@@ -66,7 +66,7 @@ The commit that is live is written to `app/deployed.json`.
 6. GitHub: environment `staging` with its `DEPLOY_TOKEN` and `SITE_URL`; variable `STAGING_DEPLOY_ENABLED` = `true`.
 
 ## Shop and PG lists (not in Git)
-Use **Import list** on the Shops or PG page to add many places from a CSV file (first row: `city,name,area,phone,notes`; optional `whatsapp`, `owner_name`, and for shops `lat`, `lng`). City can be Puducherry / Pondicherry, Chennai or Bengaluru / Bangalore. These files hold business phone numbers of places that have not agreed to be listed yet, so they are **never stored in this public repository**. Keep your private copies.
+New shops and PG owners are added by the developer: send the Excel list, and the places are entered through the admin panel (they go to “To call” and stay off the website until approved). These lists hold business phone numbers of places that have not agreed to be listed yet, so they are **never stored in this public repository**. Keep your private copies.
 
 ## Releasing to production
 1. Feature branches → PR into `develop` → CI green → merge → check staging.
