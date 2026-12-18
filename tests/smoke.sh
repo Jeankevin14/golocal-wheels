@@ -61,6 +61,15 @@ curl -fsS -c "$jar" -b "$jar" -o /dev/null -d "csrf=$csrf&act=pg_save&id=0&name=
 pg_page=$(curl -fsS -b "$jar" "$BASE_URL/admin.php?view=pgs")
 check "Admin can add a PG owner"        "grep -q 'Smoke Test PG' <<< \"\$pg_page\""
 check "PG owners never show on website" "! curl -fsS '$BASE_URL/api.php?action=shops' | grep -q 'Smoke Test PG'"
+
+# Riders: the booking above saved a not verified rider; admin can verify with a licence number
+riders_page=$(curl -fsS -b "$jar" "$BASE_URL/admin.php?view=riders&f=unverified")
+check "Booking saves a not verified rider" "grep -q '9876543210' <<< \"\$riders_page\""
+rider_id=$(grep -A8 '9876543210' <<< "$riders_page" | sed -n 's/.*name="id" value="\([0-9]*\)".*/\1/p' | head -1)
+csrf=$(sed -n 's/.*name="csrf" value="\([a-f0-9]*\)".*/\1/p' <<< "$riders_page" | head -1)
+curl -fsS -c "$jar" -b "$jar" -o /dev/null -d "csrf=$csrf&act=rider_verify&id=$rider_id&licence_no=TN01-2020-1234567" "$BASE_URL/admin.php"
+verified_page=$(curl -fsS -b "$jar" "$BASE_URL/admin.php?view=riders&f=verified")
+check "Admin can verify a rider"        "grep -q 'TN0120201234567' <<< \"\$verified_page\""
 rm -f "$jar"
 
 echo "Passed: $pass   Failed: $fail"

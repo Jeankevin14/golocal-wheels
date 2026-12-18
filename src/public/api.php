@@ -96,6 +96,12 @@ try {
             fail('This bike is already booked on some of those days. Please choose other dates or another bike.', 409);
         }
 
+        // save the rider (new riders start as not verified; a verified rider keeps the name the team checked)
+        $db->prepare("INSERT INTO riders (phone, name) VALUES (?,?) ON DUPLICATE KEY UPDATE name=IF(status='verified', name, VALUES(name))")
+           ->execute([substr($phone, -10), $name]);
+        $r = $db->prepare('SELECT id FROM riders WHERE phone=?'); $r->execute([substr($phone, -10)]);
+        $riderId = (int)$r->fetchColumn();
+
         $total = $bike['price_day'] * $days + ($helmet ? 50 * $days : 0);   // price always taken from the database
         $code = '';
         for ($i = 0; $i < 5; $i++) {
@@ -103,9 +109,9 @@ try {
             $c = $db->prepare('SELECT 1 FROM bookings WHERE code=?'); $c->execute([$code]);
             if (!$c->fetch()) break;
         }
-        $db->prepare("INSERT INTO bookings (code, shop_id, bike_id, bike_model, customer_name, customer_phone, pickup_date, days, helmet, price_day, total, ip)
-                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)")
-           ->execute([$code, $bike['shop_id'], $bike['id'], $bike['model'], $name, $phone, $date, $days, $helmet, $bike['price_day'], $total, client_ip()]);
+        $db->prepare("INSERT INTO bookings (code, shop_id, bike_id, bike_model, customer_name, customer_phone, pickup_date, days, helmet, price_day, total, ip, rider_id)
+                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)")
+           ->execute([$code, $bike['shop_id'], $bike['id'], $bike['model'], $name, $phone, $date, $days, $helmet, $bike['price_day'], $total, client_ip(), $riderId]);
         $db->commit();
 
         send_alert("New booking $code – {$bike['shop_name']}",

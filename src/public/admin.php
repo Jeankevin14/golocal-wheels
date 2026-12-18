@@ -190,6 +190,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $db->commit();
         go('view=shop&id=' . $id . '#calls', 'Shop saved.' . $notice);
     }
+    /* ---- riders: mark verified after checking the driving licence ---- */
+    if ($act === 'rider_verify' || $act === 'rider_unverify') {
+        $back = ($_POST['back'] ?? '') === 'bookings' ? 'view=bookings' : 'view=riders&f=' . (($_POST['f'] ?? '') === 'verified' ? 'verified' : 'unverified');
+        if ($act === 'rider_unverify') {
+            $db->prepare("UPDATE riders SET status='unverified', verified_at=NULL, verified_by=NULL WHERE id=?")->execute([$id]);
+            go($back, 'Rider set back to not verified.');
+        }
+        $lic = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $_POST['licence_no'] ?? ''));
+        if (strlen($lic) < 8 || strlen($lic) > 20) go($back, '!Please type the driving licence number (for example TN0120201234567).');
+        $db->prepare("UPDATE riders SET status='verified', licence_no=?, verified_at=NOW(), verified_by=? WHERE id=?")->execute([$lic, $_SESSION['admin_id'], $id]);
+        go($back, 'Rider verified ✓');
+    }
     /* ---- PG owners (admin only, never on the website) ---- */
     if ($act === 'pg_save') {
         $f = fn($k, $m) => mb_substr(trim($_POST[$k] ?? ''), 0, $m);
@@ -238,7 +250,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
 /* ---------------- pages ---------------- */
 $flash = $_SESSION['flash'] ?? ''; unset($_SESSION['flash']);
-$counts = $db->query("SELECT (SELECT COUNT(*) FROM bookings WHERE status='new') nb, (SELECT COUNT(*) FROM shops WHERE status='pending') ps, (SELECT COUNT(*) FROM pgs WHERE status='to_contact') pg")->fetch();
+$counts = $db->query("SELECT (SELECT COUNT(*) FROM bookings WHERE status='new') nb, (SELECT COUNT(*) FROM shops WHERE status='pending') ps, (SELECT COUNT(*) FROM pgs WHERE status='to_contact') pg,
+    (SELECT COUNT(DISTINCT r.id) FROM riders r JOIN bookings b ON b.rider_id=r.id WHERE r.status='unverified' AND b.status IN ('new','confirmed')) rv")->fetch();
 page_head('Admin');
 ?>
 <header><div class="logo"><img src="logo-icon.png" alt=""> <span class="go">GoLocal</span><span class="wh">Wheels</span> <small>Admin</small></div>
@@ -246,6 +259,7 @@ page_head('Admin');
   <a class="<?= $view === 'dashboard' ? 'on' : '' ?>" href="?view=dashboard">Dashboard</a>
   <a class="<?= $view === 'bookings' ? 'on' : '' ?>" href="?view=bookings">Bookings<?= $counts['nb'] ? ' <b class="badge">' . (int)$counts['nb'] . '</b>' : '' ?></a>
   <a class="<?= in_array($view, ['shops', 'shop']) ? 'on' : '' ?>" href="?view=shops">Shops<?= $counts['ps'] ? ' <b class="badge">' . (int)$counts['ps'] . '</b>' : '' ?></a>
+  <a class="<?= $view === 'riders' ? 'on' : '' ?>" href="?view=riders">Riders<?= $counts['rv'] ? ' <b class="badge">' . (int)$counts['rv'] . '</b>' : '' ?></a>
   <a class="<?= in_array($view, ['pgs', 'pg']) ? 'on' : '' ?>" href="?view=pgs">PG<?= $counts['pg'] ? ' <b class="badge">' . (int)$counts['pg'] . '</b>' : '' ?></a>
   <a class="<?= $view === 'account' ? 'on' : '' ?>" href="?view=account">Account</a>
   <a href="index.html" target="_blank">View site ↗</a>
@@ -279,6 +293,7 @@ page_head('Admin');
     <a class="stat" href="?view=bookings"><span class="n">₹<?= number_format((float)$st['month_value']) ?></span><span class="l">Bookings this month</span><span class="s">not counting cancelled</span></a>
     <a class="stat" href="?view=shops&f=pending"><span class="n"><?= (int)$st['to_call'] ?></span><span class="l">Shops to contact</span><span class="s"><?= (int)$st['messaged'] ?> messaged on WhatsApp</span></a>
     <a class="stat good-stat" href="?view=shops&f=approved"><span class="n"><?= (int)$st['live'] ?></span><span class="l">Shops on the website</span></a>
+    <a class="stat<?= $counts['rv'] ? ' hot' : '' ?>" href="?view=riders"><span class="n"><?= (int)$counts['rv'] ?></span><span class="l">Riders to verify</span><span class="s">with an upcoming booking</span></a>
     <a class="stat" href="?view=pgs"><span class="n"><?= (int)$st['pg_to_contact'] ?></span><span class="l">PGs to contact</span><span class="s"><?= (int)$st['pg_interested'] ?> interested or partner</span></a>
   </div>
 
@@ -301,7 +316,7 @@ page_head('Admin');
 
 <?php elseif ($view === 'bookings'):
     $f = $_GET['f'] ?? '';
-    $sql = 'SELECT b.*, s.name shop_name, s.area, s.phone shop_phone, s.whatsapp shop_wa FROM bookings b JOIN shops s ON s.id=b.shop_id';
+    $sql = 'SELECT b.*, s.name shop_name, s.area, s.phone shop_phone, s.whatsapp shop_wa, r.status rider_status, r.licence_no FROM bookings b JOIN shops s ON s.id=b.shop_id LEFT JOIN riders r ON r.id=b.rider_id';
     $args = [];
     if (isset(BOOKING_STATUSES[$f])) { $sql .= ' WHERE b.status=?'; $args[] = $f; }
     $q = $db->prepare($sql . ' ORDER BY b.created_at DESC LIMIT 300'); $q->execute($args);
@@ -319,7 +334,8 @@ page_head('Admin');
       <div class="muted">Booked <?= h(date('d M Y, g:i A', strtotime($b['created_at']))) ?></div></div>
       <div class="total">₹<?= number_format($b['total']) ?></div></div>
     <div class="grid">
-      <div><span class="muted">Customer</span><br><b><?= h($b['customer_name']) ?></b><br><?= h($b['customer_phone']) ?></div>
+      <div><span class="muted">Customer</span><br><b><?= h($b['customer_name']) ?></b><br><?= h($b['customer_phone']) ?><br>
+        <?php if (($b['rider_status'] ?? '') === 'verified'): ?><span class="st st-verified">✓ Verified</span><?php else: ?><a class="st st-unverified" href="?view=riders&f=unverified">Not verified – check licence</a><?php endif; ?></div>
       <div><span class="muted">Bike</span><br><b><?= h($b['bike_model']) ?></b><br><?= h($b['shop_name']) ?>, <?= h($b['area']) ?></div>
       <div><span class="muted">Pickup</span><br><b><?= h(date('D d M Y', strtotime($b['pickup_date']))) ?></b><br><?= (int)$b['days'] ?> day(s)<?= $b['helmet'] ? ' · extra helmet' : '' ?></div>
     </div>
@@ -471,6 +487,36 @@ page_head('Admin');
   function rm(b){const rows=document.querySelectorAll('.br');if(rows.length>1)b.parentNode.remove();else b.parentNode.querySelectorAll('input:not([type=hidden])').forEach(i=>i.value='');}
   </script>
 
+<?php elseif ($view === 'riders'):
+    $f = $_GET['f'] ?? 'unverified';
+    if (!in_array($f, ['unverified', 'verified', 'all'], true)) $f = 'unverified';
+    $rc = $db->query('SELECT status, COUNT(*) n FROM riders GROUP BY status')->fetchAll(PDO::FETCH_KEY_PAIR);
+    $rows = $db->query("SELECT * FROM (SELECT r.*, COUNT(b.id) nbook,
+                               MIN(CASE WHEN b.status IN ('new','confirmed') AND b.pickup_date >= CURDATE() THEN b.pickup_date END) next_pickup
+                        FROM riders r LEFT JOIN bookings b ON b.rider_id=r.id" . ($f === 'all' ? '' : ' WHERE r.status=' . $db->quote($f)) . "
+                        GROUP BY r.id) x ORDER BY next_pickup IS NULL, next_pickup, created_at DESC LIMIT 500")->fetchAll(); ?>
+  <div class="page-head"><h2>Riders</h2></div>
+  <p class="help">Everyone who books is saved here as <b>not verified</b>. Call or WhatsApp them, check their driving licence, type the licence number and press Verify. Not verified riders can still book.</p>
+  <div class="tabs"><?php foreach (['unverified' => 'Not verified', 'verified' => 'Verified', 'all' => 'All'] as $k => $v): $n = $k === 'all' ? array_sum($rc) : ($rc[$k] ?? 0); ?><a class="<?= $f === $k ? 'on' : '' ?>" href="?view=riders&f=<?= $k ?>"><?= $v ?> (<?= (int)$n ?>)</a><?php endforeach; ?></div>
+  <?php if (!$rows): ?><p class="empty"><?= $f === 'unverified' ? 'No riders waiting to be verified.' : 'No riders here yet.' ?></p><?php else: ?>
+  <table class="shops"><thead><tr><th>Rider</th><th>Bookings</th><th>Next pickup</th><?php if ($f === 'all'): ?><th>Status</th><?php endif; ?><th>Contact</th><th class="r">Driving licence</th></tr></thead><tbody>
+  <?php foreach ($rows as $r): ?>
+    <tr><td class="shop"><b><?= h($r['name']) ?></b><br><?= h($r['phone']) ?><br><span class="muted">First booked <?= h(date('d M Y', strtotime($r['created_at']))) ?></span></td>
+    <td data-label="Bookings"><?= (int)$r['nbook'] ?></td>
+    <td data-label="Next pickup"><?= $r['next_pickup'] ? '<b>' . h(date('D d M', strtotime($r['next_pickup']))) . '</b>' : '<span class="muted">None</span>' ?></td>
+    <?php if ($f === 'all'): ?><td data-label="Status"><span class="st st-<?= h($r['status']) ?>"><?= $r['status'] === 'verified' ? '✓ Verified' : 'Not verified' ?></span></td><?php endif; ?>
+    <td class="contact"><div class="btns"><a class="btn sm ghost" href="tel:<?= h($r['phone']) ?>">📞 Call</a><a class="btn sm ghost" target="_blank" rel="noopener" href="<?= h(wa_link($r['phone'], 'Hello ' . $r['name'] . ', this is GoLocal Wheels. To confirm your bike booking, please send a photo of your driving licence. Thank you! ' . GLW_PHONE)) ?>">💬 Ask for licence</a></div></td>
+    <td class="manage"><form method="post" class="inline btns"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="id" value="<?= (int)$r['id'] ?>"><input type="hidden" name="f" value="<?= h($f) ?>">
+      <?php if ($r['status'] === 'verified'): ?>
+        <span><b><?= h($r['licence_no']) ?></b><br><span class="muted">Verified <?= h(date('d M Y', strtotime($r['verified_at']))) ?></span></span>
+        <input type="hidden" name="act" value="rider_unverify"><button class="btn sm ghost" onclick="return confirm('Set this rider back to not verified?')">Undo</button>
+      <?php else: ?>
+        <input type="hidden" name="act" value="rider_verify"><input name="licence_no" placeholder="Licence number" required minlength="8" maxlength="24" style="width:170px">
+        <button class="btn sm">✓ Verify</button>
+      <?php endif; ?></form></td></tr>
+  <?php endforeach; ?></tbody></table>
+  <?php endif; ?>
+
 <?php elseif ($view === 'pgs'):
     $f = $_GET['f'] ?? 'to_contact';
     if ($f !== 'all' && !isset(PG_STATUSES[$f])) $f = 'to_contact';
@@ -593,6 +639,7 @@ main > .row:first-child{margin-bottom:20px}.row h2{margin:0}
 .st-new{background:#fde7b0}.st-confirmed,.st-approved{background:#d6f0e0;color:#1d6b45}.st-completed,.st-picked_up{background:#dde7fb;color:#1a56b8}.st-cancelled,.st-hidden,.st-refused{background:#f3d6d2;color:#8a1c12}.st-pending{background:#fde7b0}
 .danger-zone{margin-top:28px;border-color:#f3d6d2}.danger-zone summary{cursor:pointer;font-weight:600;color:#8a1c12}.danger-zone input{max-width:160px}
 .btn.danger-solid{background:#b42318;color:#fff;border-color:#b42318}
+.st-verified{background:#d6f0e0;color:#1d6b45}.st-unverified{background:#fde7b0;color:#7a4b00;text-decoration:none;display:inline-block;margin-top:4px}
 .st-pg-to_contact{background:#fde7b0}.st-pg-interested{background:#dde7fb;color:#1a56b8}.st-pg-partner{background:#d6f0e0;color:#1d6b45}.st-pg-not_interested{background:#eee;color:#555}
 .tag{display:inline-block;font-size:11px;background:#eee;border-radius:6px;padding:1px 6px;color:var(--muted);white-space:nowrap}
 /* buttons & fields: one height everywhere */
