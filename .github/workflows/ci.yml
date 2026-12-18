@@ -33,6 +33,11 @@ jobs:
       DB_PASS: root
       MIGRATE_TOKEN: ci-only-token-not-a-secret-1234567890
       SITE_URL: http://127.0.0.1:8000
+      MAX_BOOKINGS_PER_HOUR: "20"
+      # Online checks talk to a pretend Cashfree (tests/cashfree-mock.php), never the real one
+      CASHFREE_CLIENT_ID: ci-test-id
+      CASHFREE_CLIENT_SECRET: ci-test-secret
+      CASHFREE_BASE_URL: http://127.0.0.1:8001
     steps:
       - uses: actions/checkout@v4
 
@@ -57,6 +62,7 @@ jobs:
       - name: Start the site
         run: |
           php -S 127.0.0.1:8000 -t src/public > /tmp/php.log 2>&1 &
+          php -S 127.0.0.1:8001 tests/cashfree-mock.php > /tmp/mock.log 2>&1 &
           sleep 2
 
       - name: Smoke test
