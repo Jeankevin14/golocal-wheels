@@ -6,6 +6,13 @@ All notable changes to GoLocal Wheels. Format: [Keep a Changelog](https://keepac
 - Bike type buttons (Scooter, Geared, Royal Enfield, Electric, Cycle) now pick one type at a time: choosing another type turns the previous one off; tapping the chosen type again shows all types.
 
 ### Added
+- **Online checks with Cashfree Secure ID** (switched off until `CASHFREE_CLIENT_ID` and `CASHFREE_CLIENT_SECRET` are in `app/.env`; see `.env.example`):
+  - Booking form: optional driving licence number + date of birth. A valid licence marks the rider verified at once. A wrong licence still books (the team checks it on WhatsApp).
+  - After booking: **Verify with DigiLocker** button – the rider shares the licence from the government DigiLocker app and comes back verified.
+  - Riders page: **Check online** (licence + date of birth), and how each rider was verified (online, DigiLocker or by the team). Count of paid checks this month.
+  - Shop page: **Bike papers** – add number plates and check owner, RC status, insurance date and blacklist (stolen / police case).
+  - At most 3 paid checks per rider or plate per day. Every check is logged (`verify_log`). Aadhaar numbers are never stored.
+  - Migration `006_online_checks.sql`. CI tests the checks against a pretend Cashfree (`tests/cashfree-mock.php`), never the real one.
 - **Riders** page in the admin panel. Everyone who books is saved once per mobile number as *not verified*. The team calls or WhatsApps the rider (button: “Ask for licence”), types the driving licence number and presses **Verify**. Not verified riders can still book. Bookings show a “✓ Verified” or “Not verified – check licence” label, and the dashboard counts riders to verify. Database: new `riders` table and `bookings.rider_id` (migration `005_riders.sql`, which also adds riders for old bookings).
 - Clean Google-style map on the website (OpenFreeMap “Liberty” style drawn with MapLibre GL, free, no API key). Libraries are served from our own server (`assets/maplibre-gl-5.24.1`, `assets/maplibre-gl-leaflet-0.1.4`). If the new map cannot load (old phone, no WebGL), the plain OpenStreetMap map is shown instead.
 - Official GoLocal Wheels number **+91 99440 24999**: Call and WhatsApp buttons on the website (contact box above the footer, and in the footer), a “Call / WhatsApp” line in the partner WhatsApp message, and a help line in booking messages to shops and customers. Set in one place: `GLW_PHONE` in `src/app/lib/messages.php`.

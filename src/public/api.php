@@ -4,6 +4,7 @@ define('GLW', 1);
 $glwApp = require __DIR__ . '/_app_path.php';
 require $glwApp . '/lib/db.php';
 require $glwApp . '/lib/booking.php';
+require $glwApp . '/lib/verify.php';
 
 header('Content-Type: application/json; charset=utf-8');
 header('Cache-Control: no-store');
@@ -45,7 +46,7 @@ try {
                 'open' => $s['open_time'], 'close' => $s['close_time'], 'rating' => $s['rating'] === null ? 0 : (float)$s['rating'],
                 'sample' => (bool)$s['is_sample'], 'bikes' => $by[$s['id']]];
         }
-        out(['ok' => true, 'sample' => $anySample, 'shops' => $res]);
+        out(['ok' => true, 'sample' => $anySample, 'verify' => verify_enabled(), 'shops' => $res]);
     }
 
     /* ---------- is a bike free on these dates? ---------- */
@@ -73,6 +74,8 @@ try {
         $date   = str($in['date'] ?? '', 10);
         $days   = (int)($in['days'] ?? 0);
         $helmet = !empty($in['helmet']) ? 1 : 0;
+        $dl     = clean_licence(str($in['dl_number'] ?? '', 30));   // optional: licence check during booking
+        $dob    = str($in['dob'] ?? '', 10);
 
         if (mb_strlen($name) < 2) fail('Please enter your name.');
         if (strlen($phone) < 10 || strlen($phone) > 13) fail('Please enter a valid mobile number.');
@@ -80,6 +83,11 @@ try {
         $today = new DateTime('today');
         if (!$d || $d->format('Y-m-d') !== $date || $d < $today || $d > (clone $today)->modify('+90 days')) fail('Please choose a pickup date within the next 90 days.');
         if ($days < 1 || $days > 30) fail('Number of days must be 1 to 30.');
+        if ($dl !== '' || $dob !== '') {
+            $b = DateTime::createFromFormat('Y-m-d', $dob);
+            if (strlen($dl) < 8 || strlen($dl) > 20) fail('Please check your driving licence number (for example TN0120201234567), or leave it empty.');
+            if (!$b || $b->format('Y-m-d') !== $dob || $b > (new DateTime('today'))->modify('-16 years') || $b < new DateTime('1920-01-01')) fail('Please enter your date of birth as on your licence.');
+        }
 
         $q = $db->prepare("SELECT COUNT(*) FROM bookings WHERE ip=? AND created_at > NOW() - INTERVAL 1 HOUR");
         $q->execute([client_ip()]);
@@ -119,8 +127,41 @@ try {
             "Bike: {$bike['model']}\nPickup: $date for $days day(s)\nExtra helmet: " . ($helmet ? 'Yes' : 'No') . "\nTotal: Rs. $total\n\n" .
             "Customer: $name\nCustomer phone: $phone\n\nOpen the admin panel: " . SITE_URL . "/admin.php");
 
+        // licence check (only if online checks are switched on, the rider typed a licence, and is not verified yet)
+        $r = $db->prepare('SELECT status FROM riders WHERE id=?'); $r->execute([$riderId]);
+        $verified = $r->fetchColumn() === 'verified';
+        $licenceMsg = '';
+        if (!$verified && $dl !== '' && verify_enabled()) {
+            $c = check_licence($db, $riderId, $dl, $dob);
+            if ($c['valid']) { rider_mark_verified($db, $riderId, 'licence', $dl, $c['name'], $c['expiry'], $dob); $verified = true; }
+            else $licenceMsg = $c['error'];
+        }
+
         out(['ok' => true, 'booking' => ['code' => $code, 'shop' => $bike['shop_name'], 'bike' => $bike['model'],
-            'date' => $date, 'days' => $days, 'total' => $total, 'status' => 'new']]);
+            'date' => $date, 'days' => $days, 'total' => $total, 'status' => 'new'],
+            'rider_verified' => $verified, 'licence_msg' => $licenceMsg, 'verify' => verify_enabled()]);
+    }
+
+    /* ---------- DigiLocker: rider shares the driving licence (after booking) ---------- */
+    if (($action === 'digilocker_start' || $action === 'digilocker_check') && $method === 'POST') {
+        $in = body();
+        $code = str($in['code'] ?? '', 12);
+        if (!preg_match('/^GL\d{6}$/', $code)) fail('Booking not found.');
+        $q = $db->prepare('SELECT b.customer_phone, r.id, r.status, r.dg_ref FROM bookings b JOIN riders r ON r.id=b.rider_id WHERE b.code=?');
+        $q->execute([$code]);
+        $row = $q->fetch();
+        if (!$row) fail('Booking not found.');
+        if ($row['status'] === 'verified') out(['ok' => true, 'verified' => true]);
+        if (!verify_enabled()) fail('DigiLocker is not available yet. We will check your licence on WhatsApp.');
+        if ($action === 'digilocker_start') {
+            if (substr(digits(str($in['phone'] ?? '', 20)), -10) !== substr($row['customer_phone'], -10)) fail('Please use the phone number you booked with.');
+            $s = digilocker_start($db, (int)$row['id'], SITE_URL . '/index.html?dl=' . $code);
+            if (!$s['ok']) fail($s['error']);
+            out(['ok' => true, 'url' => $s['url']]);
+        }
+        $f = digilocker_finish($db, (int)$row['id'], (string)$row['dg_ref']);
+        if ($f['ok']) rider_mark_verified($db, (int)$row['id'], 'digilocker', $f['dl'], $f['name'], $f['expiry'], $f['dob']);
+        out(['ok' => true, 'verified' => $f['ok'], 'state' => $f['state']]);
     }
 
     /* ---------- check status of my bookings ---------- */

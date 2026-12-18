@@ -70,6 +70,28 @@ csrf=$(sed -n 's/.*name="csrf" value="\([a-f0-9]*\)".*/\1/p' <<< "$riders_page" 
 curl -fsS -c "$jar" -b "$jar" -o /dev/null -d "csrf=$csrf&act=rider_verify&id=$rider_id&licence_no=TN01-2020-1234567" "$BASE_URL/admin.php"
 verified_page=$(curl -fsS -b "$jar" "$BASE_URL/admin.php?view=riders&f=verified")
 check "Admin can verify a rider"        "grep -q 'TN0120201234567' <<< \"\$verified_page\""
+
+# Online checks with a pretend Cashfree (only when CASHFREE_BASE_URL points to tests/cashfree-mock.php, as in CI)
+if [ -n "${CASHFREE_BASE_URL:-}" ]; then
+  day() { date -d "+$1 days" +%F 2>/dev/null || date -v+"$1"d +%F; }
+  book() { curl -fsS -X POST "$BASE_URL/api.php?action=book" -H 'Content-Type: application/json' -d "$1"; }
+  good=$(book "{\"bike_id\":$bike_id,\"name\":\"Licence Ok\",\"phone\":\"9876500077\",\"date\":\"$(day 10)\",\"days\":1,\"dl_number\":\"TN01 2020 1234567\",\"dob\":\"1995-05-15\"}")
+  check "Licence check during booking verifies the rider" "grep -q '\"rider_verified\":true' <<< \"\$good\""
+  wrong=$(book "{\"bike_id\":$bike_id,\"name\":\"Licence Wrong\",\"phone\":\"9876500078\",\"date\":\"$(day 12)\",\"days\":1,\"dl_number\":\"TN0199999999999\",\"dob\":\"1995-05-15\"}")
+  check "Wrong licence still books, but not verified" "grep -q '\"rider_verified\":false' <<< \"\$wrong\" && grep -q '\"code\":\"GL' <<< \"\$wrong\""
+  dg_code=$(book "{\"bike_id\":$bike_id,\"name\":\"Digi Rider\",\"phone\":\"9876500079\",\"date\":\"$(day 14)\",\"days\":1}" | php -r '$j=json_decode(stream_get_contents(STDIN),true); echo $j["booking"]["code"] ?? "";')
+  curl -fsS -o /dev/null -X POST "$BASE_URL/api.php?action=digilocker_start" -d "{\"code\":\"$dg_code\",\"phone\":\"9876500079\"}"
+  dg=$(curl -fsS -X POST "$BASE_URL/api.php?action=digilocker_check" -d "{\"code\":\"$dg_code\"}")
+  check "DigiLocker verifies the rider"      "grep -q '\"verified\":true' <<< \"\$dg\""
+  shop_id=$(echo "$shops" | php -r '$j=json_decode(stream_get_contents(STDIN),true); echo $j["shops"][0]["id"] ?? "";')
+  shop_page=$(curl -fsS -b "$jar" "$BASE_URL/admin.php?view=shop&id=$shop_id")
+  csrf=$(sed -n 's/.*name="csrf" value="\([a-f0-9]*\)".*/\1/p' <<< "$shop_page" | head -1)
+  for plate in PY01AB1234 PY01ZZ9999; do
+    curl -fsS -c "$jar" -b "$jar" -o /dev/null -d "csrf=$csrf&act=paper_add&id=$shop_id&bike_id=$bike_id&reg_no=$plate&check=1" "$BASE_URL/admin.php"
+  done
+  papers=$(curl -fsS -b "$jar" "$BASE_URL/admin.php?view=shop&id=$shop_id")
+  check "Bike papers check finds OK and stolen bikes" "grep -q 'Papers OK' <<< \"\$papers\" && grep -q 'Theft case' <<< \"\$papers\""
+fi
 rm -f "$jar"
 
 echo "Passed: $pass   Failed: $fail"

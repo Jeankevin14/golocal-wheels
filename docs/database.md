@@ -12,7 +12,9 @@ MariaDB 10.4 (same version locally, in CI and on the hosting).
 | `shop_comments` | Call notes per shop | shop_id, note, approved, created_at |
 | `pgs` | PG owners we contact as partners (admin only, never on the website) | city, name, area, phone, whatsapp, owner_name, status, notes |
 | `pg_comments` | Call notes per PG | pg_id, note, created_at |
-| `riders` | People who book, one per mobile number. Not verified riders can still book; the team checks the driving licence and marks them verified | phone (10 digits), name, status (`unverified`/`verified`), licence_no, verified_at, verified_by |
+| `riders` | People who book, one per mobile number. Not verified riders can still book; the team checks the driving licence and marks them verified | phone (10 digits), name, status (`unverified`/`verified`), licence_no, dob, verify_method (`manual`/`licence`/`digilocker`), dl_name, dl_expiry, dg_ref, verified_at, verified_by |
+| `bike_papers` | Number plates of a shop's bikes and the online RC check result | bike_id, reg_no, result (`not_checked`/`ok`/`problem`/`not_found`), owner, model, rc_status, insurance_upto, blacklist, checked_at |
+| `verify_log` | Every paid online check (licence, DigiLocker, RC) – used for daily limits and the monthly count | kind, ref (Cashfree verification_id), target_id, result, created_at |
 | `admins` | Admin logins | username, pass_hash |
 
 **No double booking:** bookings that are waiting, accepted or picked up hold a bike. On every day of a new booking, those must stay below the bike's `qty` (see `src/app/lib/booking.php`).

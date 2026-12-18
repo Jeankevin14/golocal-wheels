@@ -5,6 +5,7 @@ $glwApp = require __DIR__ . '/_app_path.php';
 require $glwApp . '/lib/db.php';
 require $glwApp . '/lib/booking.php';
 require $glwApp . '/lib/messages.php';
+require $glwApp . '/lib/verify.php';
 
 header('X-Frame-Options: DENY');
 header('X-Content-Type-Options: nosniff');
@@ -194,13 +195,49 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if ($act === 'rider_verify' || $act === 'rider_unverify') {
         $back = ($_POST['back'] ?? '') === 'bookings' ? 'view=bookings' : 'view=riders&f=' . (($_POST['f'] ?? '') === 'verified' ? 'verified' : 'unverified');
         if ($act === 'rider_unverify') {
-            $db->prepare("UPDATE riders SET status='unverified', verified_at=NULL, verified_by=NULL WHERE id=?")->execute([$id]);
+            $db->prepare("UPDATE riders SET status='unverified', verify_method=NULL, verified_at=NULL, verified_by=NULL WHERE id=?")->execute([$id]);
             go($back, 'Rider set back to not verified.');
         }
-        $lic = strtoupper(preg_replace('/[^A-Za-z0-9]/', '', $_POST['licence_no'] ?? ''));
+        $lic = clean_licence($_POST['licence_no'] ?? '');
         if (strlen($lic) < 8 || strlen($lic) > 20) go($back, '!Please type the driving licence number (for example TN0120201234567).');
-        $db->prepare("UPDATE riders SET status='verified', licence_no=?, verified_at=NOW(), verified_by=? WHERE id=?")->execute([$lic, $_SESSION['admin_id'], $id]);
+        if (($_POST['mode'] ?? '') === 'online') {
+            $dob = $_POST['dob'] ?? '';
+            $d = DateTime::createFromFormat('Y-m-d', $dob);
+            if (!$d || $d->format('Y-m-d') !== $dob) go($back, '!For the online check, also enter the date of birth from the licence.');
+            if (!verify_enabled()) go($back, '!Online checks are switched off (Cashfree keys are not set).');
+            $c = check_licence($db, $id, $lic, $dob);
+            if (!$c['valid']) go($back, '!Not verified: ' . $c['error']);
+            rider_mark_verified($db, $id, 'licence', $lic, $c['name'], $c['expiry'], $dob);
+            go($back, 'Licence is valid – rider verified ✓' . ($c['name'] !== '' ? ' (name on licence: ' . $c['name'] . ')' : ''));
+        }
+        $db->prepare("UPDATE riders SET status='verified', verify_method='manual', licence_no=?, verified_at=NOW(), verified_by=? WHERE id=?")->execute([$lic, $_SESSION['admin_id'], $id]);
         go($back, 'Rider verified ✓');
+    }
+    /* ---- bike number plates: add, check online (owner, insurance, blacklist), remove ---- */
+    if ($act === 'paper_add') {
+        $bikeId = (int)($_POST['bike_id'] ?? 0);
+        $q = $db->prepare('SELECT 1 FROM bikes WHERE id=? AND shop_id=?'); $q->execute([$bikeId, $id]);
+        if (!$q->fetch()) go('view=shop&id=' . $id . '#papers', '!Choose a bike.');
+        $reg = clean_plate($_POST['reg_no'] ?? '');
+        if (!preg_match('/^[A-Z0-9]{6,12}$/', $reg)) go('view=shop&id=' . $id . '#papers', '!Please type the number plate, for example PY01AB1234.');
+        $q = $db->prepare('SELECT bike_id FROM bike_papers WHERE reg_no=?'); $q->execute([$reg]);
+        if ($q->fetch()) go('view=shop&id=' . $id . '#papers', '!This number plate is already added.');
+        $db->prepare('INSERT INTO bike_papers (bike_id, reg_no) VALUES (?,?)')->execute([$bikeId, $reg]);
+        $pid = (int)$db->lastInsertId();
+        if (!empty($_POST['check']) && verify_enabled()) {
+            $c = check_plate($db, $pid);
+            go('view=shop&id=' . $id . '#papers', $c['ok'] ? 'Number plate added and checked.' : '!Added, but the check did not work: ' . $c['error']);
+        }
+        go('view=shop&id=' . $id . '#papers', 'Number plate added.');
+    }
+    if ($act === 'paper_check' || $act === 'paper_delete') {
+        $pid = (int)($_POST['paper_id'] ?? 0);
+        $q = $db->prepare('SELECT p.id FROM bike_papers p JOIN bikes b ON b.id=p.bike_id WHERE p.id=? AND b.shop_id=?'); $q->execute([$pid, $id]);
+        if (!$q->fetch()) go('view=shop&id=' . $id . '#papers', '!Number plate not found.');
+        if ($act === 'paper_delete') { $db->prepare('DELETE FROM bike_papers WHERE id=?')->execute([$pid]); go('view=shop&id=' . $id . '#papers', 'Number plate removed.'); }
+        if (!verify_enabled()) go('view=shop&id=' . $id . '#papers', '!Online checks are switched off (Cashfree keys are not set).');
+        $c = check_plate($db, $pid);
+        go('view=shop&id=' . $id . '#papers', $c['ok'] ? 'Papers checked.' : '!The check did not work: ' . $c['error']);
     }
     /* ---- PG owners (admin only, never on the website) ---- */
     if ($act === 'pg_save') {
@@ -486,6 +523,32 @@ page_head('Admin');
   function addBike(){const r=document.querySelector('.br').cloneNode(true);r.querySelectorAll('input').forEach(i=>i.value=i.name==='bike_qty[]'?1:(i.name==='bike_id[]'?0:''));document.getElementById('bikes').appendChild(r);}
   function rm(b){const rows=document.querySelectorAll('.br');if(rows.length>1)b.parentNode.remove();else b.parentNode.querySelectorAll('input:not([type=hidden])').forEach(i=>i.value='');}
   </script>
+  <?php if ($id && $nb):
+      $q = $db->prepare('SELECT p.*, b.model bike_model FROM bike_papers p JOIN bikes b ON b.id=p.bike_id WHERE b.shop_id=? ORDER BY b.id, p.id'); $q->execute([$id]); $papers = $q->fetchAll();
+      $RES = ['not_checked' => ['Not checked', 'pending'], 'ok' => ['✓ Papers OK', 'approved'], 'problem' => ['⚠️ Problem', 'refused'], 'not_found' => ['Not found', 'refused']]; ?>
+  <div class="card" id="papers">
+    <h3 style="margin-top:0">🛡️ Bike papers (number plates)</h3>
+    <p class="muted" style="margin-top:0">Add each bike's number plate. <?= verify_enabled() ? 'Check online shows the owner, insurance date and any blacklist (stolen / police case) on government records.' : 'Online checks are off until the Cashfree keys are added on the server.' ?></p>
+    <?php if ($papers): ?><table class="shops"><thead><tr><th>Number plate</th><th>Bike</th><th>Result</th><th>Details</th><th class="r">Manage</th></tr></thead><tbody>
+    <?php foreach ($papers as $p): [$label, $cls] = $RES[$p['result']]; ?>
+      <tr><td class="shop"><b><?= h($p['reg_no']) ?></b></td><td data-label="Bike"><?= h($p['bike_model']) ?></td>
+      <td data-label="Result"><span class="st st-<?= $cls ?>"><?= $label ?></span></td>
+      <td class="note" data-label="Details"><?php if ($p['checked_at']): ?>
+        <?= $p['owner'] !== '' ? 'Owner: <b>' . h($p['owner']) . '</b><br>' : '' ?><?= $p['model'] !== '' ? h($p['model']) . '<br>' : '' ?>
+        <?= $p['rc_status'] !== '' ? 'RC: ' . h($p['rc_status']) . ' · ' : '' ?><?= $p['insurance_upto'] !== '' ? 'Insurance till ' . h($p['insurance_upto']) : 'No insurance date' ?>
+        <?= $p['blacklist'] !== '' ? '<br><b style="color:#8a1c12">Blacklist: ' . h($p['blacklist']) . '</b>' : '' ?>
+        <br><span class="muted">Checked <?= h(date('d M Y', strtotime($p['checked_at']))) ?></span><?php else: ?><span class="muted">–</span><?php endif; ?></td>
+      <td class="manage"><div class="btns">
+        <?php if (verify_enabled()): ?><form method="post" class="inline"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="paper_check"><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="paper_id" value="<?= (int)$p['id'] ?>"><button class="btn sm ghost">🔎 Check online</button></form><?php endif; ?>
+        <form method="post" class="inline" onsubmit="return confirm('Remove this number plate?')"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="paper_delete"><input type="hidden" name="id" value="<?= $id ?>"><input type="hidden" name="paper_id" value="<?= (int)$p['id'] ?>"><button class="btn sm ghost danger">Remove</button></form></div></td></tr>
+    <?php endforeach; ?></tbody></table><?php endif; ?>
+    <form method="post" class="inline btns" style="margin-top:12px"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="act" value="paper_add"><input type="hidden" name="id" value="<?= $id ?>">
+      <select name="bike_id"><?php foreach ($bikes as $b): ?><option value="<?= (int)$b['id'] ?>"><?= h($b['model']) ?></option><?php endforeach; ?></select>
+      <input name="reg_no" placeholder="Number plate, e.g. PY01AB1234" required maxlength="15" style="width:220px">
+      <?php if (verify_enabled()): ?><button class="btn sm" name="check" value="1">Add &amp; check</button><?php endif; ?>
+      <button class="btn sm<?= verify_enabled() ? ' ghost' : '' ?>">Add</button></form>
+  </div>
+  <?php endif; ?>
 
 <?php elseif ($view === 'riders'):
     $f = $_GET['f'] ?? 'unverified';
@@ -496,7 +559,10 @@ page_head('Admin');
                         FROM riders r LEFT JOIN bookings b ON b.rider_id=r.id" . ($f === 'all' ? '' : ' WHERE r.status=' . $db->quote($f)) . "
                         GROUP BY r.id) x ORDER BY next_pickup IS NULL, next_pickup, created_at DESC LIMIT 500")->fetchAll(); ?>
   <div class="page-head"><h2>Riders</h2></div>
-  <p class="help">Everyone who books is saved here as <b>not verified</b>. Call or WhatsApp them, check their driving licence, type the licence number and press Verify. Not verified riders can still book.</p>
+  <p class="help">Everyone who books is saved here as <b>not verified</b>. Call or WhatsApp them, check their driving licence, type the licence number and press Verify. Not verified riders can still book.
+  <?php if (verify_enabled()): $used = (int)$db->query("SELECT COUNT(*) FROM verify_log WHERE created_at >= DATE_FORMAT(CURDATE(),'%Y-%m-01') AND result NOT LIKE 'ERROR%' AND result <> 'LINK'")->fetchColumn(); ?>
+  <br>🟢 <b>Online checks are on.</b> Riders who type their licence while booking, or use DigiLocker, are verified automatically. You can also type licence + date of birth and press <b>Check online</b>. Paid checks this month: <b><?= $used ?></b>.
+  <?php else: ?><br><span class="muted">Online checks (licence, DigiLocker) are off until the Cashfree keys are added on the server.</span><?php endif; ?></p>
   <div class="tabs"><?php foreach (['unverified' => 'Not verified', 'verified' => 'Verified', 'all' => 'All'] as $k => $v): $n = $k === 'all' ? array_sum($rc) : ($rc[$k] ?? 0); ?><a class="<?= $f === $k ? 'on' : '' ?>" href="?view=riders&f=<?= $k ?>"><?= $v ?> (<?= (int)$n ?>)</a><?php endforeach; ?></div>
   <?php if (!$rows): ?><p class="empty"><?= $f === 'unverified' ? 'No riders waiting to be verified.' : 'No riders here yet.' ?></p><?php else: ?>
   <table class="shops"><thead><tr><th>Rider</th><th>Bookings</th><th>Next pickup</th><?php if ($f === 'all'): ?><th>Status</th><?php endif; ?><th>Contact</th><th class="r">Driving licence</th></tr></thead><tbody>
@@ -508,11 +574,13 @@ page_head('Admin');
     <td class="contact"><div class="btns"><a class="btn sm ghost" href="tel:<?= h($r['phone']) ?>">📞 Call</a><a class="btn sm ghost" target="_blank" rel="noopener" href="<?= h(wa_link($r['phone'], 'Hello ' . $r['name'] . ', this is GoLocal Wheels. To confirm your bike booking, please send a photo of your driving licence. Thank you! ' . GLW_PHONE)) ?>">💬 Ask for licence</a></div></td>
     <td class="manage"><form method="post" class="inline btns"><input type="hidden" name="csrf" value="<?= h($CSRF) ?>"><input type="hidden" name="id" value="<?= (int)$r['id'] ?>"><input type="hidden" name="f" value="<?= h($f) ?>">
       <?php if ($r['status'] === 'verified'): ?>
-        <span><b><?= h($r['licence_no']) ?></b><br><span class="muted">Verified <?= h(date('d M Y', strtotime($r['verified_at']))) ?></span></span>
+        <span><b><?= h($r['licence_no']) ?></b><br><span class="muted"><?= ['licence' => 'Checked online', 'digilocker' => 'DigiLocker', 'manual' => 'Checked by team'][$r['verify_method'] ?? ''] ?? 'Verified' ?> · <?= h(date('d M Y', strtotime($r['verified_at']))) ?></span>
+        <?php if ($r['dl_name'] !== ''): ?><br><span class="muted">Name on licence: <?= h($r['dl_name']) ?><?= $r['dl_expiry'] ? ' · valid till ' . h($r['dl_expiry']) : '' ?></span><?php endif; ?></span>
         <input type="hidden" name="act" value="rider_unverify"><button class="btn sm ghost" onclick="return confirm('Set this rider back to not verified?')">Undo</button>
       <?php else: ?>
         <input type="hidden" name="act" value="rider_verify"><input name="licence_no" placeholder="Licence number" required minlength="8" maxlength="24" style="width:170px">
-        <button class="btn sm">✓ Verify</button>
+        <?php if (verify_enabled()): ?><input type="date" name="dob" title="Date of birth (for the online check)" style="width:150px"><button class="btn sm" name="mode" value="online">🔎 Check online</button><?php endif; ?>
+        <button class="btn sm<?= verify_enabled() ? ' ghost' : '' ?>" name="mode" value="manual">✓ Verify</button>
       <?php endif; ?></form></td></tr>
   <?php endforeach; ?></tbody></table>
   <?php endif; ?>
